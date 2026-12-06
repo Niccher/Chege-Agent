@@ -290,27 +290,25 @@ def commit_workspace(
     return {"status": status_str, "output": (res.stdout or res.stderr).strip()}
 
 
-_ALLOWED_IMAGE_MIMES: dict[str, str] = {
-    "image/png": ".png",
-    "image/jpeg": ".jpg",
-    "image/webp": ".webp",
-    "image/gif": ".gif",
-}
-_ALLOWED_IMAGE_EXTS: dict[str, str] = {
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".webp": "image/webp",
-    ".gif": "image/gif",
-}
-_MAX_IMAGE_UPLOAD_BYTES = 10 * 1024 * 1024
+from chege_agent.core.documents import (
+    ALLOWED_DOC_EXTS,
+    ALLOWED_IMAGE_EXTS,
+    ALLOWED_IMAGE_MIMES,
+    MAX_UPLOAD_BYTES,
+    extract_document_text,
+    validate_upload,
+)
+
+_ALLOWED_IMAGE_MIMES = ALLOWED_IMAGE_MIMES
+_ALLOWED_IMAGE_EXTS = ALLOWED_IMAGE_EXTS
+_MAX_IMAGE_UPLOAD_BYTES = MAX_UPLOAD_BYTES
 
 
 class UploadImageRequest(BaseModel):
     project_slug: str
     filename: str = Field(default="pasted-image.png")
-    mime_type: str = Field(default="image/png")
-    data_base64: str = Field(description="Raw base64 or data:image/...;base64,... payload")
+    mime_type: str = Field(default="")
+    data_base64: str = Field(description="Raw base64 or data:<mime>;base64,... payload")
 
 
 @router.post("/upload")
@@ -319,7 +317,7 @@ def upload_project_image(
     settings: Settings = Depends(get_settings),
     db: Session = Depends(get_db_session),
 ):
-    """Save an uploaded or clipboard-pasted image under .chege/uploads/ in the project workspace."""
+    """Save an uploaded image or document under .chege/uploads/ in the project workspace."""
     project = db.exec(select(Project).where(Project.slug == request.project_slug)).first()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
@@ -329,41 +327,29 @@ def upload_project_image(
     if raw_b64.startswith("data:"):
         header, _, b64_part = raw_b64.partition(",")
         if ";base64" not in header.lower():
-            raise HTTPException(status_code=400, detail="Only base64-encoded image uploads are supported")
+            raise HTTPException(status_code=400, detail="Only base64-encoded file uploads are supported")
         mime_from_header = header[5:].split(";")[0].strip().lower()
-        if mime_from_header:
+        if mime_from_header and mime_from_header != "application/octet-stream":
             mime = mime_from_header
         raw_b64 = b64_part.strip()
 
-    if mime not in _ALLOWED_IMAGE_MIMES:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unsupported image type '{mime}'. Allowed: PNG, JPEG, WEBP, GIF.",
-        )
+    try:
+        file_bytes = base64.b64decode(raw_b64, validate=True)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid base64 file payload")
+
+    if len(file_bytes) > _MAX_IMAGE_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="File exceeds the 10 MB upload limit")
 
     try:
-        img_bytes = base64.b64decode(raw_b64, validate=True)
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid base64 image payload")
+        kind, ext, canonical_mime = validate_upload(request.filename, mime, file_bytes)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
-    if not img_bytes:
-        raise HTTPException(status_code=400, detail="Image payload is empty")
-    if len(img_bytes) > _MAX_IMAGE_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="Image exceeds the 10 MB upload limit")
-
-    # Verify actual image magic bytes match an allowed raster image format
-    valid_magic = (
-        img_bytes.startswith(b"\x89PNG\r\n\x1a\n")
-        or img_bytes.startswith(b"\xff\xd8\xff")
-        or (len(img_bytes) >= 12 and img_bytes[:4] == b"RIFF" and img_bytes[8:12] == b"WEBP")
-        or img_bytes.startswith((b"GIF87a", b"GIF89a"))
+    base_name = Path(request.filename or ("image" if kind == "image" else "document")).stem
+    safe_stem = re.sub(r"[^a-zA-Z0-9._-]+", "-", base_name).strip(".-")[:48] or (
+        "image" if kind == "image" else "document"
     )
-    if not valid_magic:
-        raise HTTPException(status_code=400, detail="Uploaded bytes are not a valid PNG, JPEG, WEBP, or GIF image")
-
-    base_name = Path(request.filename or "image").stem
-    safe_stem = re.sub(r"[^a-zA-Z0-9._-]+", "-", base_name).strip(".-")[:48] or "image"
-    ext = _ALLOWED_IMAGE_MIMES[mime]
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     unique = uuid.uuid4().hex[:6]
     rel_path = f".chege/uploads/{stamp}-{unique}-{safe_stem}{ext}"
@@ -375,14 +361,64 @@ def upload_project_image(
         raise HTTPException(status_code=400, detail=str(exc))
 
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(img_bytes)
+    dest.write_bytes(file_bytes)
     return {
         "attachment": {
             "path": rel_path,
             "name": f"{safe_stem}{ext}",
-            "mime_type": mime,
-            "size_bytes": len(img_bytes),
+            "mime_type": canonical_mime,
+            "size_bytes": len(file_bytes),
+            "kind": kind,
         }
+    }
+
+
+@router.get("/preview")
+def preview_project_attachment(
+    project_slug: str = Query(...),
+    path: str = Query(...),
+    settings: Settings = Depends(get_settings),
+    db: Session = Depends(get_db_session),
+):
+    """Return preview metadata and extracted text for an uploaded document or image."""
+    project = db.exec(select(Project).where(Project.slug == project_slug)).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    work_dir = settings.project_root(project_slug)
+    try:
+        target = resolve_in(work_dir, path)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    if not target.exists() or not target.is_file():
+        raise HTTPException(status_code=404, detail="File not found")
+
+    ext = target.suffix.lower()
+    size_bytes = target.stat().st_size
+    if ext in ALLOWED_IMAGE_EXTS:
+        return {
+            "path": path,
+            "name": target.name,
+            "kind": "image",
+            "mime_type": ALLOWED_IMAGE_EXTS[ext],
+            "size_bytes": size_bytes,
+            "content": "",
+            "truncated": False,
+        }
+
+    if ext not in ALLOWED_DOC_EXTS:
+        raise HTTPException(status_code=400, detail=f"Preview is not supported for '{ext or 'unknown'}' files")
+
+    text, truncated = extract_document_text(target, max_chars=24000)
+    return {
+        "path": path,
+        "name": target.name,
+        "kind": "document",
+        "mime_type": ALLOWED_DOC_EXTS[ext],
+        "size_bytes": size_bytes,
+        "content": text,
+        "truncated": truncated,
     }
 
 

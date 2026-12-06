@@ -1,5 +1,7 @@
+import ipaddress
 import json
 from typing import AsyncIterator
+from urllib.parse import urlparse
 import httpx
 from chege_agent.core.logging import get_logger
 from chege_agent.security.scrubber import scrub_secrets
@@ -10,6 +12,8 @@ from chege_agent.providers.base import (
     ModelOptions,
     Provider,
     model_supports_vision,
+    sanitize_tool_call_sequence,
+    serialize_openai_tool_calls,
 )
 
 logger = get_logger("provider.openai")
@@ -65,6 +69,28 @@ class OpenAICompatProvider(Provider):
             logger.warning(f"Failed to query OpenAI-compatible /models: {e}")
             return []
 
+    def _is_remote_cloud_endpoint(self) -> bool:
+        if (self.provider_id or "").lower() in ("llama_cpp", "ollama"):
+            return False
+        try:
+            parsed = urlparse(self.base_url)
+            scheme = (parsed.scheme or "").lower()
+            host = (parsed.hostname or "").lower()
+        except Exception:
+            return False
+        if scheme != "https" or not host or "." not in host:
+            return False
+        local_hosts = {"localhost", "127.0.0.1", "0.0.0.0", "::1", "host.docker.internal"}
+        if host in local_hosts or host.endswith((".local", ".internal", ".localhost")):
+            return False
+        try:
+            ip = ipaddress.ip_address(host)
+            if ip.is_private or ip.is_loopback or ip.is_link_local:
+                return False
+        except ValueError:
+            pass
+        return True
+
     async def stream_chat(
         self,
         model: str,
@@ -72,11 +98,19 @@ class OpenAICompatProvider(Provider):
         tools: list[dict],
         options: ModelOptions,
     ) -> AsyncIterator[ChatChunk]:
+        if self._is_remote_cloud_endpoint() and (not self.api_key or self.api_key == "none"):
+            raise RuntimeError(
+                f"Authentication required for '{self.provider_id}': no API key is configured. "
+                "Add your API key in Settings -> Models & Providers, or switch to a local provider (Ollama / llama.cpp)."
+            )
+
         vision_ok = model_supports_vision(model)
+        safe_messages = sanitize_tool_call_sequence(messages)
         formatted_messages = []
-        for m in messages:
+        for m in safe_messages:
+            content_str = m.content if m.content is not None else ""
             if vision_ok and m.images and m.role == "user":
-                parts: list[dict] = [{"type": "text", "text": m.content}]
+                parts: list[dict] = [{"type": "text", "text": content_str}]
                 for img in m.images:
                     if isinstance(img, dict) and img.get("data"):
                         mime = img.get("mime_type") or "image/png"
@@ -86,9 +120,9 @@ class OpenAICompatProvider(Provider):
                         })
                 msg: dict = {"role": m.role, "content": parts}
             else:
-                msg = {"role": m.role, "content": m.content}
+                msg = {"role": m.role, "content": content_str}
             if m.tool_calls:
-                msg["tool_calls"] = m.tool_calls
+                msg["tool_calls"] = serialize_openai_tool_calls(m.tool_calls)
             if m.role == "tool" and m.tool_call_id:
                 msg["tool_call_id"] = m.tool_call_id  # AGT-02: preserve tool_call_id
             formatted_messages.append(msg)
@@ -117,6 +151,12 @@ class OpenAICompatProvider(Provider):
                     if response.status_code != 200:
                         err_body = await response.aread()
                         err_text = scrub_secrets(err_body.decode("utf-8", errors="replace"))
+                        if response.status_code == 401:
+                            raise RuntimeError(
+                                f"Authentication failed (401) for '{self.provider_id}' ({self.base_url}): "
+                                f"your API key is missing, invalid, or expired — update it in Settings -> Models & Providers "
+                                f"or switch to a local provider. Raw error: {err_text}"
+                            )
                         raise RuntimeError(
                             f"Provider API error ({response.status_code}) from {self.base_url}: {err_text}"
                         )

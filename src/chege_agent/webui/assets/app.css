@@ -532,65 +532,169 @@ pre.doc-code.dark {
 .turn-steps .reasoning-step {
   margin: .45rem 0;
 }
+.composer { position: relative; }
+.composer-drop-overlay {
+  position: absolute;
+  inset: .25rem;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .6rem;
+  border: 2px dashed var(--chege-accent);
+  border-radius: .65rem;
+  background: color-mix(in srgb, var(--chege-surface) 92%, var(--chege-accent) 8%);
+  color: var(--chege-accent-strong);
+  font-weight: 700;
+  font-size: .92rem;
+  pointer-events: none;
+}
 .pending-attachments {
   display: flex;
   flex-wrap: wrap;
   gap: .5rem;
-  margin-bottom: .5rem;
+  margin-bottom: .55rem;
 }
 .pending-att-chip {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: .4rem;
-  padding: .25rem .45rem .25rem .25rem;
+  gap: .45rem;
+  padding: .3rem .5rem .3rem .32rem;
   border: 1px solid var(--chege-border);
-  border-radius: .45rem;
+  border-radius: .5rem;
   background: var(--chege-surface-alt);
   font-size: .78rem;
-  max-width: 220px;
+  max-width: 240px;
+  cursor: pointer;
+  transition: border-color .12s ease, background .12s ease;
+}
+.pending-att-chip:hover {
+  border-color: var(--chege-accent);
+  background: var(--chege-surface);
 }
 .pending-att-thumb {
   width: 34px;
   height: 34px;
   object-fit: cover;
-  border-radius: .3rem;
+  border-radius: .35rem;
   flex-shrink: 0;
+}
+.att-doc-badge {
+  width: 34px;
+  height: 34px;
+  border-radius: .35rem;
+  flex-shrink: 0;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-size: .62rem;
+  font-weight: 800;
+  letter-spacing: .02em;
+  line-height: 1.05;
+  border: 1px solid transparent;
+}
+.att-doc-badge i { font-size: .88rem; margin-bottom: 1px; }
+.att-doc-badge.att-pdf { background: rgba(220, 38, 38, .12); color: #dc2626; border-color: rgba(220, 38, 38, .25); }
+.att-doc-badge.att-word { background: rgba(37, 99, 235, .12); color: #2563eb; border-color: rgba(37, 99, 235, .25); }
+.att-doc-badge.att-data { background: rgba(5, 150, 105, .12); color: #059669; border-color: rgba(5, 150, 105, .25); }
+.att-doc-badge.att-code { background: rgba(124, 58, 237, .12); color: #7c3aed; border-color: rgba(124, 58, 237, .25); }
+.att-doc-badge.att-text { background: rgba(100, 116, 139, .14); color: var(--chege-ink); border-color: var(--chege-border); }
+.pending-att-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.2;
 }
 .pending-att-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-weight: 600;
+  color: var(--chege-ink);
+}
+.pending-att-size {
+  font-size: .68rem;
+  color: var(--chege-muted);
 }
 .pending-att-remove {
   border: 0;
   background: transparent;
   color: var(--chege-muted);
-  padding: 0 .15rem;
+  padding: 0 .2rem;
   line-height: 1;
+  font-size: 1rem;
   cursor: pointer;
+  flex-shrink: 0;
 }
 .pending-att-remove:hover { color: var(--chege-danger); }
 .message-media-grid {
   display: flex;
   flex-wrap: wrap;
-  gap: .5rem;
-  margin-top: .5rem;
+  gap: .55rem;
+  margin-top: .55rem;
 }
 .message-media-link {
   display: inline-block;
   border: 1px solid var(--chege-border);
-  border-radius: .45rem;
+  border-radius: .5rem;
   overflow: hidden;
   background: var(--chege-surface);
-  transition: transform .12s ease;
+  cursor: pointer;
+  padding: 0;
+  transition: transform .12s ease, border-color .12s ease;
 }
-.message-media-link:hover { transform: scale(1.02); }
+.message-media-link:hover { transform: scale(1.02); border-color: var(--chege-accent); }
 .message-media-thumb {
   display: block;
   max-width: 180px;
   max-height: 140px;
   object-fit: cover;
+}
+.message-doc-card {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  padding: .38rem .65rem .38rem .42rem;
+  border: 1px solid var(--chege-border);
+  border-radius: .5rem;
+  background: var(--chege-surface);
+  color: var(--chege-ink);
+  text-align: left;
+  max-width: 260px;
+  cursor: pointer;
+  transition: border-color .12s ease, transform .12s ease;
+}
+.message-doc-card:hover { border-color: var(--chege-accent); transform: translateY(-1px); }
+.att-preview-image-wrap {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  background: var(--chege-surface-alt);
+  border-radius: .5rem;
+  padding: .5rem;
+}
+.att-preview-image-wrap img {
+  max-width: 100%;
+  max-height: 68vh;
+  border-radius: .35rem;
+  object-fit: contain;
+}
+.att-preview-text {
+  margin: 0;
+  padding: .85rem 1rem;
+  border-radius: .5rem;
+  border: 1px solid var(--chege-border);
+  background: var(--chege-surface-alt);
+  color: var(--chege-ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .8rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 62vh;
+  overflow: auto;
 }
 .approval-card {
   border: 1px solid rgba(2, 132, 199, .38);
@@ -922,17 +1026,57 @@ pre.doc-code.dark {
   display: flex;
   flex-shrink: 0;
   align-items: flex-end;
+  gap: .65rem;
+}
+.composer-attach-btn {
+  position: relative;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px dashed var(--chege-border);
+  border-radius: .5rem;
+  background: var(--chege-surface-alt);
+  color: var(--chege-muted);
+  font-size: 1.05rem;
+  transition: border-color .15s ease, color .15s ease, background .15s ease;
+}
+.composer-attach-btn:hover,
+.composer-attach-btn:focus-visible {
+  border-color: var(--chege-accent);
+  border-style: solid;
+  color: var(--chege-accent-strong);
+  background: var(--chege-accent-soft);
+}
+.attach-count-badge {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--chege-accent);
+  color: #fff;
+  font-size: .68rem;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
 }
 .composer-action-btn {
   height: 44px;
-  min-width: 96px;
+  min-width: 100px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: .45rem;
   white-space: nowrap;
   font-weight: 600;
-  padding: 0 1rem;
+  padding: 0 1.1rem;
+  border-radius: .5rem;
 }
 
 .file-tree {

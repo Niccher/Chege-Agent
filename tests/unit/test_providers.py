@@ -178,3 +178,115 @@ def test_settings_api_validates_repeat_penalty_top_k_and_ollama_think(tmp_path, 
     r_bad_tk = client.patch("/api/v1/settings", json={"default_top_k": 0})
     assert r_bad_tk.status_code == 400
 
+
+@pytest.mark.asyncio
+async def test_openai_compat_sanitizes_orphaned_and_cross_provider_tool_calls():
+    """DeepSeek/OpenAI reject histories with missing tool responses, interleaved
+    system warnings, stray tool messages, or Ollama-style tool_calls lacking
+    `id`/`type`/JSON-string `arguments`. Verify OpenAICompatProvider always
+    emits a strictly valid OpenAI message sequence.
+    """
+    from contextlib import asynccontextmanager
+    from chege_agent.providers.base import InternalMessage, ModelOptions
+
+    prov = OpenAICompatProvider(base_url="https://api.deepseek.com/v1", api_key="sk-test")
+    seen_payloads = []
+
+    class FakeResponse:
+        status_code = 200
+
+        async def aiter_lines(self):
+            yield 'data: {"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}'
+            yield "data: [DONE]"
+
+    class FakeClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        @asynccontextmanager
+        async def stream(self, method, url, headers=None, json=None):
+            seen_payloads.append(json)
+            yield FakeResponse()
+
+    messages = [
+        InternalMessage(role="system", content="You are Chege."),
+        # Orphaned leading tool message (e.g. after budget truncation)
+        InternalMessage(role="tool", tool_call_id="orphan_0", tool_name="read_file", content="stale"),
+        InternalMessage(role="user", content="Read files and install compilers."),
+        # Mixed/Ollama-style tool calls: missing `id`, missing `type`, dict `arguments`,
+        # interleaved LoopGuard `system` warning, and one missing tool response (install_package).
+        InternalMessage(
+            role="assistant",
+            content="Files already exist. Let me read them and install compilers.",
+            tool_calls=[
+                {"function": {"name": "read_file", "arguments": {"path": "main.c"}}},
+                {"function": {"name": "read_file", "arguments": {"path": "main.cpp"}}},
+                {"id": "call_install", "function": {"name": "install_package", "arguments": {"packages": ["gcc"]}}},
+            ],
+        ),
+        InternalMessage(role="system", content="LoopGuard warning: repeated tool"),
+        InternalMessage(role="tool", tool_call_id="read_file", tool_name="read_file", content="int main() {}"),
+        InternalMessage(role="tool", tool_call_id="read_file", tool_name="read_file", content="int main() { return 0; }"),
+        # User continues without install_package ever having returned a tool message
+        InternalMessage(role="user", content="Continue from where the previous run was interrupted."),
+        # Stray trailing tool message from an older buggy resume
+        InternalMessage(role="tool", tool_call_id="call_install", tool_name="install_package", content="late"),
+    ]
+
+    opts = ModelOptions(temperature=0.2, top_p=0.9)
+    with patch("httpx.AsyncClient", return_value=FakeClient()):
+        chunks = [c async for c in prov.stream_chat("deepseek-chat", messages, [], opts)]
+    assert chunks[0].delta_content == "done"
+
+    sent = seen_payloads[0]["messages"]
+    roles = [m["role"] for m in sent]
+    # Expected strict order:
+    # system -> user -> assistant(3 calls) -> tool -> tool -> tool(synthetic) -> system(deferred) -> user
+    assert roles == ["system", "user", "assistant", "tool", "tool", "tool", "system", "user"]
+
+    asst = sent[2]
+    assert len(asst["tool_calls"]) == 3
+    ids = [tc["id"] for tc in asst["tool_calls"]]
+    assert len(set(ids)) == 3
+    assert all(isinstance(tc["id"], str) and tc["id"] for tc in asst["tool_calls"])
+    assert all(tc["type"] == "function" for tc in asst["tool_calls"])
+    assert all(isinstance(tc["function"]["arguments"], str) for tc in asst["tool_calls"])
+
+    # The 3 immediately following tool messages must match the 3 tool_call_ids 1-to-1
+    assert [sent[3]["tool_call_id"], sent[4]["tool_call_id"], sent[5]["tool_call_id"]] == ids
+    assert sent[3]["content"] == "int main() {}"
+    assert sent[4]["content"] == "int main() { return 0; }"
+    assert "interrupted" in sent[5]["content"].lower()
+    assert sent[6]["role"] == "system"
+    assert "LoopGuard" in sent[6]["content"]
+
+
+def test_context_builder_repairs_unanswered_tool_calls(tmp_path):
+    from chege_agent.agent.context import ContextBuilder
+    from chege_agent.db.models import Message, Project, Session as DBSession
+
+    proj = Project(name="Demo", slug="demo")
+    sess = DBSession(project_id=proj.id)
+    cb = ContextBuilder(tmp_path, proj, sess)
+
+    history = [
+        Message(session_id=sess.id, role="user", content="Compile it"),
+        Message(
+            session_id=sess.id,
+            role="assistant",
+            content="Reading files",
+            tool_calls_json='[{"id":"c1","type":"function","function":{"name":"read_file","arguments":"{}"}},'
+                            '{"id":"c2","type":"function","function":{"name":"install_package","arguments":"{}"}}]',
+        ),
+        Message(session_id=sess.id, role="tool", tool_call_id="c1", tool_name="read_file", content="ok"),
+        Message(session_id=sess.id, role="user", content="Try again"),
+    ]
+    assembled = cb.assemble_messages(history, "sys")
+    # system, user, assistant, tool(c1), tool(c2 synthetic), user
+    assert [m.role for m in assembled] == ["system", "user", "assistant", "tool", "tool", "user"]
+    assert assembled[3].tool_call_id == "c1"
+    assert assembled[4].tool_call_id == "c2"
+

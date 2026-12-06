@@ -2,8 +2,9 @@ import base64
 import json
 from pathlib import Path
 from chege_agent.agent.compaction import slice_unsummarized
+from chege_agent.core.documents import ALLOWED_IMAGE_EXTS, ALLOWED_IMAGE_MIMES, extract_document_text
 from chege_agent.db.models import Message, Project, Session as DBSession
-from chege_agent.providers.base import InternalMessage
+from chege_agent.providers.base import InternalMessage, sanitize_tool_call_sequence
 from chege_agent.security.paths import resolve_in
 from chege_agent.tools.skill_tools import discover_skills
 
@@ -168,35 +169,80 @@ class ContextBuilder:
                     items = []
                 if isinstance(items, list) and items:
                     loaded_images: list[dict] = []
-                    attached_paths: list[str] = []
+                    attached_image_paths: list[str] = []
+                    doc_items: list[str] = []
                     for item in items:
                         if not isinstance(item, dict) or not item.get("path"):
                             continue
                         rel_path = str(item["path"])
-                        attached_paths.append(rel_path)
-                        # Only base64-load recent user images (last 4 turns) to keep payloads lean
-                        if idx <= 6:
-                            try:
-                                img_file = resolve_in(self.workspace_root, rel_path)
-                                if img_file.exists() and img_file.is_file() and img_file.stat().st_size <= 10 * 1024 * 1024:
-                                    loaded_images.append({
-                                        "path": rel_path,
-                                        "mime_type": str(item.get("mime_type") or "image/png"),
-                                        "data": base64.b64encode(img_file.read_bytes()).decode("ascii"),
-                                    })
-                            except Exception:
-                                pass
-                    if attached_paths:
-                        paths_note = "\n\n[Attached image(s) saved in workspace: " + ", ".join(attached_paths) + "]"
+                        item_mime = str(item.get("mime_type") or "").split(";")[0].strip().lower()
+                        item_kind = str(item.get("kind") or "").lower()
+                        ext = Path(rel_path).suffix.lower()
+                        is_image = (
+                            item_kind == "image"
+                            or item_mime in ALLOWED_IMAGE_MIMES
+                            or (item_mime in ("", "application/octet-stream") and not item_kind and ext in ALLOWED_IMAGE_EXTS)
+                        )
+                        if is_image:
+                            attached_image_paths.append(rel_path)
+                            # Only base64-load recent user images (last 4 turns) to keep payloads lean
+                            if idx <= 6:
+                                try:
+                                    img_file = resolve_in(self.workspace_root, rel_path)
+                                    if img_file.exists() and img_file.is_file() and img_file.stat().st_size <= 10 * 1024 * 1024:
+                                        loaded_images.append({
+                                            "path": rel_path,
+                                            "mime_type": item_mime if item_mime in ALLOWED_IMAGE_MIMES else ALLOWED_IMAGE_EXTS.get(ext, "image/png"),
+                                            "data": base64.b64encode(img_file.read_bytes()).decode("ascii"),
+                                        })
+                                except Exception:
+                                    pass
+                        else:
+                            doc_items.append(rel_path)
+
+                    attached_doc_blocks: list[str] = []
+                    if doc_items:
+                        # Cap total inline document text to a safe fraction of remaining_budget
+                        # so multiple attached documents never starve or drop the current turn.
+                        max_doc_chars_total = min(8000, max(1200, int(remaining_budget * 1.4)))
+                        per_doc_chars = max(400, max_doc_chars_total // len(doc_items))
+                        for rel_path in doc_items:
+                            excerpt = ""
+                            if idx <= 6:
+                                try:
+                                    doc_file = resolve_in(self.workspace_root, rel_path)
+                                    if doc_file.exists() and doc_file.is_file():
+                                        doc_text, truncated = extract_document_text(doc_file, max_chars=per_doc_chars)
+                                        if doc_text.strip():
+                                            trunc_note = "\n[... truncated; use read_file to inspect full document ...]" if truncated else ""
+                                            excerpt = f"\n```\n{doc_text.strip()}{trunc_note}\n```"
+                                except Exception:
+                                    pass
+                            attached_doc_blocks.append(
+                                f"[Attached document saved in workspace: {rel_path}]{excerpt}"
+                            )
+                    if attached_image_paths:
+                        paths_note = "\n\n[Attached image(s) saved in workspace: " + ", ".join(attached_image_paths) + "]"
                         if paths_note not in content:
                             content = (content + paths_note).strip()
+                    if attached_doc_blocks:
+                        docs_note = "\n\n" + "\n\n".join(attached_doc_blocks)
+                        if docs_note not in content:
+                            content = (content + docs_note).strip()
                     if loaded_images:
                         images = loaded_images
 
             item_tokens = estimate_tokens(content)
             if accumulated_tokens + item_tokens > remaining_budget:
-                # Truncate older context if budget is exceeded
-                break
+                if not selected:
+                    # Never drop the most recent message completely: fit it inside the budget.
+                    max_chars = max(256, int(remaining_budget * 3.0))
+                    if len(content) > max_chars:
+                        content = content[:max_chars] + "\n[... truncated to fit context window ...]"
+                    item_tokens = estimate_tokens(content)
+                else:
+                    # Truncate older context if budget is exceeded
+                    break
 
             accumulated_tokens += item_tokens
             selected.append(
@@ -212,10 +258,10 @@ class ContextBuilder:
             )
 
         selected.reverse()
-        # Never start conversation history with orphaned `tool` messages whose
-        # preceding `assistant(tool_calls)` message was truncated by the budget.
-        while selected and selected[0].role == "tool":
-            selected.pop(0)
+        # Enforce strict assistant(tool_calls) -> tool adjacency so strict
+        # frontier APIs (DeepSeek, OpenAI, Anthropic, Gemini) never reject
+        # truncated, interrupted, or cross-provider conversation history.
+        selected = sanitize_tool_call_sequence(selected)
         # Ensure system prompt (and optional compacted summary) come first
         prefix = [InternalMessage(role="system", content=system_prompt)]
         if summary_msg is not None:

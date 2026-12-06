@@ -126,3 +126,76 @@ async def test_resume_run_repairs_orphaned_tool_calls_and_allows_model_override(
             select(Message).where(Message.session_id == sess_id, Message.role == "tool")
         ).all()
         assert any(m.tool_call_id == "call_orphan_1" for m in tool_msgs)
+
+
+@pytest.mark.asyncio
+async def test_resume_run_places_repaired_tool_message_adjacent_to_earlier_assistant(tmp_path: Path, monkeypatch):
+    """When an earlier assistant(tool_calls) was orphaned and a later user message
+    already exists, resume_run must place the repaired tool message immediately
+    after that assistant message (not at the end of the session).
+    """
+    from datetime import timedelta
+    from chege_agent.db.models import utc_now
+
+    engine = _setup_db(tmp_path, monkeypatch)
+    seen_messages: list[list[InternalMessage]] = []
+
+    class _CapturingProvider(Provider):
+        async def list_models(self) -> list[ModelInfo]:
+            return []
+
+        async def stream_chat(
+            self,
+            model: str,
+            messages: list[InternalMessage],
+            tools: list[dict],
+            options: ModelOptions,
+        ) -> AsyncIterator[ChatChunk]:
+            seen_messages.append(list(messages))
+            yield ChatChunk(delta_content="All good.")
+
+    provider = _CapturingProvider()
+    monkeypatch.setattr("chege_agent.providers.factory.get_provider", lambda name=None: provider)
+
+    t0 = utc_now() - timedelta(minutes=2)
+    with Session(engine) as db:
+        proj = Project(slug="proj", name="Proj")
+        db.add(proj)
+        db.commit()
+        db.refresh(proj)
+        sess = DBSession(project_id=proj.id, title="Main")
+        db.add(sess)
+        db.commit()
+        db.refresh(sess)
+
+        db.add(Message(session_id=sess.id, role="user", content="start", created_at=t0))
+        db.add(
+            Message(
+                session_id=sess.id,
+                role="assistant",
+                content="calling tool",
+                tool_calls_json=json.dumps([
+                    {"id": "call_early", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}
+                ]),
+                created_at=t0 + timedelta(seconds=1),
+            )
+        )
+        # User sent another message before tool finished
+        db.add(Message(session_id=sess.id, role="user", content="retry please", created_at=t0 + timedelta(seconds=10)))
+        prev_run = Run(session_id=sess.id, model="deepseek-chat", provider="deepseek", status="failed")
+        db.add(prev_run)
+        db.commit()
+        db.refresh(prev_run)
+        prev_id = prev_run.id
+
+    rm = RunManager(provider=provider, sandbox_factory=lambda root, slug: LocalSandbox(root))
+    new_run_id = await rm.resume_run(prev_id, provider_name="deepseek", model_name="deepseek-chat")
+    task = rm._active_tasks.get(new_run_id)
+    if task:
+        await asyncio.wait_for(task, timeout=5)
+
+    assert len(seen_messages) == 1
+    roles = [m.role for m in seen_messages[0]]
+    # system, user("start"), assistant(call_early), tool(call_early), user("retry please"), user("Continue...")
+    assert roles == ["system", "user", "assistant", "tool", "user", "user"]
+    assert seen_messages[0][3].tool_call_id == "call_early"

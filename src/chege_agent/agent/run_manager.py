@@ -179,7 +179,15 @@ class RunManager:
                             )
                             offset_us += 1
 
-            effective_provider = provider_name or prev.provider or settings.default_provider
+            if provider_name:
+                effective_provider = provider_name
+            elif model_name and prev.model and model_name != prev.model:
+                # Caller switched models without specifying a provider (e.g. Default
+                # provider selected before provider metadata loaded): prefer the active
+                # default provider rather than pairing a new model with prev.provider.
+                effective_provider = settings.default_provider or prev.provider
+            else:
+                effective_provider = prev.provider or settings.default_provider
             effective_model = model_name or prev.model or "qwen2.5-coder:latest"
             effective_policy = policy_mode or prev.policy_mode or "auto_edit"
             effective_max_steps = max_steps or settings.max_steps
@@ -326,7 +334,9 @@ class RunManager:
                         {
                             "path": str(a.get("path", "")),
                             "name": str(a.get("name", "")),
-                            "mime_type": str(a.get("mime_type", "image/png")),
+                            "mime_type": str(a.get("mime_type", "application/octet-stream")),
+                            "kind": str(a.get("kind") or ("image" if str(a.get("mime_type", "")).startswith("image/") else "document")),
+                            "size_bytes": int(a.get("size_bytes") or 0),
                         }
                         for a in (attachments or [])
                         if isinstance(a, dict) and a.get("path")
