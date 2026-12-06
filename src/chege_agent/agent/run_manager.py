@@ -509,6 +509,8 @@ class RunManager:
                             "completion_tokens": completion_tokens,
                         }
 
+                        from chege_agent.db.models import Notification
+
                         db.add(
                             Message(
                                 session_id=session_id,
@@ -520,6 +522,26 @@ class RunManager:
                                     "failure": failure_payload,
                                     "thinking_ms": fail_reasoning_ms,
                                 }),
+                            )
+                        )
+                        notif_title = (
+                            "Run Timeout"
+                            if failure_kind == "run_timeout"
+                            else "Provider Timeout"
+                            if failure_kind == "provider_timeout"
+                            else "Provider Error"
+                        )
+                        db.add(
+                            Notification(
+                                title=notif_title,
+                                message=detail,
+                                kind="warning" if is_run_timeout or is_provider_timeout else "danger",
+                                source="run_manager",
+                                page="/app",
+                                project_slug=project_rec.slug,
+                                session_id=session_id,
+                                run_id=run_id,
+                                details_json=json.dumps(failure_payload),
                             )
                         )
                         db.commit()

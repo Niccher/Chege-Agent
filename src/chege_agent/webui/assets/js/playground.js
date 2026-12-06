@@ -8,6 +8,7 @@
     reasoning: '', reasoningStarted: false, reasoningFinished: false,
     reasoningSeq: 0, reasoningStartedAt: null, reasoningTimer: null,
     currentStep: 0, reasoningStepText: '', reasoningStepCount: 0,
+    waitingTimer: null, waitingStartedAt: null,
     treeNodes: [], collapsedDirs: new Set(), activeFile: null,
     inlineContent: '', inspectorFile: null, inspectorContent: '', inspectorWrap: false,
     lastFailure: null, lastPrompt: ''
@@ -27,6 +28,83 @@
     const stopBtn = $('cancel-btn');
     if (sendBtn) sendBtn.classList.toggle('d-none', state.running);
     if (stopBtn) stopBtn.classList.toggle('d-none', !state.running);
+    if (!state.running) hideWaitingBubble();
+  }
+
+  function showWaitingBubble(label) {
+    hideWaitingBubble();
+    const scroll = $('chat-scroll');
+    if (!scroll) return;
+    state.waitingStartedAt = Date.now();
+    const el = document.createElement('div');
+    el.id = 'waiting-live';
+    el.className = 'chat-bubble waiting-bubble';
+    el.innerHTML = `<i class="fas fa-spinner fa-spin"></i>
+      <span class="waiting-label">${esc(label || 'Waiting for the model…')}</span>
+      <span class="waiting-elapsed small text-muted ms-auto">0s</span>`;
+    scroll.appendChild(el);
+    scroll.scrollTop = scroll.scrollHeight;
+    state.waitingTimer = setInterval(() => {
+      const node = $('waiting-live');
+      if (!node || !state.waitingStartedAt) return;
+      const elapsed = node.querySelector('.waiting-elapsed');
+      if (elapsed) elapsed.textContent = formatDuration(Date.now() - state.waitingStartedAt) || '0s';
+    }, 1000);
+  }
+
+  function hideWaitingBubble() {
+    if (state.waitingTimer) { clearInterval(state.waitingTimer); state.waitingTimer = null; }
+    state.waitingStartedAt = null;
+    $('waiting-live')?.remove();
+  }
+
+  async function ensureNoActiveRun(actionLabel) {
+    if (!state.es) return true;
+    // Verify with the server whether the run is actually still active (self-heal stale EventSource).
+    if (state.runId) {
+      try {
+        const info = await Chege.api('/runs/' + encodeURIComponent(state.runId));
+        const st = info.run && info.run.status;
+        if (st && st !== 'running' && st !== 'awaiting_approval' && st !== 'awaiting_input') {
+          closeStream();
+          clearResume();
+          return true;
+        }
+      } catch (_) {
+        closeStream();
+        clearResume();
+        return true;
+      }
+    }
+    const activeRunId = state.runId;
+    Chege.alertBox(
+      `A run is already active. Wait or cancel it before ${actionLabel || 'continuing'}.`,
+      'warning',
+      {
+        title: 'Active run in progress',
+        project_slug: state.project,
+        session_id: state.session,
+        run_id: activeRunId,
+        action: activeRunId
+          ? {
+              label: 'Stop active run',
+              variant: 'btn-danger',
+              onClick: async (alertEl) => {
+                try {
+                  await Chege.api(`/runs/${encodeURIComponent(activeRunId)}/cancel`, { method: 'POST' });
+                  finishRun('Cancelled', 'warn');
+                  alertEl?.remove();
+                } catch (e) {
+                  closeStream();
+                  clearResume();
+                  alertEl?.remove();
+                }
+              },
+            }
+          : null,
+      }
+    );
+    return false;
   }
 
   /* ------------------------------------------------------------------ */
@@ -269,9 +347,9 @@
     }
   }
 
-  function resendPrompt(text) {
+  async function resendPrompt(text) {
     if (!state.session) { Chege.alertBox('Create or select a thread first.', 'warning'); return; }
-    if (state.es) { Chege.alertBox('A run is already active. Wait or cancel it before resending.', 'warning'); return; }
+    if (!(await ensureNoActiveRun('resending'))) return;
     $('prompt-input').value = text || '';
     $('prompt-input').focus();
     sendPrompt();
@@ -1146,12 +1224,14 @@
 
   async function resumeRun(runId) {
     if (!runId) return;
-    if (state.es) { Chege.alertBox('A run is already active.', 'warning'); return; }
+    if (!(await ensureNoActiveRun('resuming'))) return;
     state.lastFailure = null;
     renderResumeBanner(null);
     $('chat-scroll')?.querySelectorAll('.failure-card').forEach((n) => n.remove());
     resetReasoning();
     setRunning(true);
+    const modelLabel = $('model-select')?.value || 'model';
+    showWaitingBubble(`Resuming with ${modelLabel}…`);
     setStatus('Resuming run…', 'warn');
     setPhase('Resuming previous run…', true);
     try {
@@ -1282,6 +1362,7 @@
         addActivity('run.phase', label, d.step ? `Step ${d.step} of ${d.max_steps}` : null);
       },
       'message.delta': (d) => {
+        hideWaitingBubble();
         if (state.reasoningStartedAt) finishReasoning();
         const chatScroll = $('chat-scroll');
         const stick = isNearBottom(chatScroll, 64);
@@ -1292,8 +1373,9 @@
         bubble.querySelectorAll('.typing-dot').forEach((n) => n.remove());
         if (stick && chatScroll) chatScroll.scrollTop = chatScroll.scrollHeight;
       },
-      'thinking.delta': (d) => appendReasoning(d.thinking || ''),
+      'thinking.delta': (d) => { hideWaitingBubble(); appendReasoning(d.thinking || ''); },
       'tool.started': (d) => {
+        hideWaitingBubble();
         if (state.reasoningStartedAt) finishReasoning();
         addToolCard(d.tool, d.arguments);
         addActivity('tool.started', d.tool || '', d.arguments);
@@ -1332,6 +1414,7 @@
         state.lastFailure = { ...d, sessionId: state.session, runId: state.runId };
         addActivity('run.failed', d.error || 'Run failed');
         finishRun('Failed', 'bad');
+        Chege.refreshNotifications();
       },
       'run.cancelled': () => { state.lastFailure = null; finishRun('Cancelled', 'warn'); }
     };
@@ -1399,7 +1482,10 @@
       state.lastSeq = saved.lastSeq || 0;
       setStatus(status === 'awaiting_approval' ? 'Awaiting approval' : 'Running (resumed)', 'warn');
       setPhase('Reconnecting to live run…', true);
-      openStream(state.lastSeq);
+      showWaitingBubble('Reconnecting to active run…');
+      // Replay from 0 if local reasoning is empty so mid-run reload restores the thinking trace.
+      const replayFrom = state.reasoning ? state.lastSeq : 0;
+      openStream(replayFrom);
       return true;
     } catch (_) { clearResume(); return false; }
   }
@@ -1545,7 +1631,7 @@
 
   async function sendPrompt() {
     if (!state.session) { Chege.alertBox('Create a project and thread first', 'warning'); return; }
-    if (state.es) { Chege.alertBox('A run is already active. Wait for it to finish or cancel it first.', 'warning'); return; }
+    if (!(await ensureNoActiveRun('sending'))) return;
     const input = $('prompt-input');
     const prompt = input.value.trim();
     if (!prompt) return;
@@ -1557,6 +1643,8 @@
     resetReasoning();
     pushMessage('user', prompt, null, { created_at: new Date().toISOString() });
     setRunning(true);
+    const modelLabel = $('model-select')?.value || 'model';
+    showWaitingBubble(`Waiting for ${modelLabel}…`);
     setStatus('Starting run…', 'warn');
     setPhase('Starting run…', true);
     try {

@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Notifications · Chege Agent</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/chege.svg">
+  <link rel="stylesheet" href="/assets/vendor/adminlte.min.css">
+  <link rel="stylesheet" href="/assets/vendor/all.min.css">
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body class="layout-fixed sidebar-expand-lg bg-body-tertiary">
+<div class="app-wrapper">
+  <nav id="chege-navbar"></nav>
+  <aside id="chege-sidebar"></aside>
+  <main class="app-main">
+    <div class="app-content-header">
+      <div class="container-fluid d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div>
+          <h1 class="m-0">Notifications</h1>
+          <div class="small text-muted">Full history of system, run, and UI alerts — where they came from, when they fired, and what happened.</div>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+          <button id="notif-refresh-btn" type="button" class="btn btn-sm btn-outline-secondary"><i class="fas fa-rotate me-1"></i>Refresh</button>
+          <button id="notif-read-all-btn" type="button" class="btn btn-sm btn-outline-primary"><i class="fas fa-check-double me-1"></i>Mark all read</button>
+          <button id="notif-clear-read-btn" type="button" class="btn btn-sm btn-outline-secondary"><i class="fas fa-broom me-1"></i>Delete read</button>
+          <button id="notif-clear-all-btn" type="button" class="btn btn-sm btn-outline-danger"><i class="fas fa-trash me-1"></i>Clear all</button>
+        </div>
+      </div>
+    </div>
+
+    <section class="app-content">
+      <div class="container-fluid" id="chege-alerts"></div>
+      <div class="container-fluid">
+        <div class="row g-3 mb-3">
+          <div class="col-6 col-md-3">
+            <div class="chege-metric-card">
+              <div class="chege-metric-top">
+                <div><div class="chege-metric-label">Total</div><div class="chege-metric-value" id="np-total">0</div></div>
+                <div class="chege-metric-icon"><i class="fas fa-bell"></i></div>
+              </div>
+            </div>
+          </div>
+          <div class="col-6 col-md-3">
+            <div class="chege-metric-card">
+              <div class="chege-metric-top">
+                <div><div class="chege-metric-label">Unread</div><div class="chege-metric-value text-primary" id="np-unread">0</div></div>
+                <div class="chege-metric-icon"><i class="fas fa-envelope"></i></div>
+              </div>
+            </div>
+          </div>
+          <div class="col-6 col-md-3">
+            <div class="chege-metric-card">
+              <div class="chege-metric-top">
+                <div><div class="chege-metric-label">Read</div><div class="chege-metric-value text-success" id="np-read">0</div></div>
+                <div class="chege-metric-icon"><i class="fas fa-envelope-open"></i></div>
+              </div>
+            </div>
+          </div>
+          <div class="col-6 col-md-3">
+            <div class="chege-metric-card">
+              <div class="chege-metric-top">
+                <div><div class="chege-metric-label">Showing</div><div class="chege-metric-value" id="np-showing">0</div></div>
+                <div class="chege-metric-icon"><i class="fas fa-filter"></i></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card mb-3">
+          <div class="card-body py-2">
+            <div class="row g-2 align-items-center">
+              <div class="col-md-2">
+                <select id="np-status" class="form-select form-select-sm">
+                  <option value="all">All statuses</option>
+                  <option value="unread">Unread only</option>
+                  <option value="read">Read only</option>
+                </select>
+              </div>
+              <div class="col-md-2">
+                <select id="np-kind" class="form-select form-select-sm">
+                  <option value="">All severities</option>
+                  <option value="danger">Errors</option>
+                  <option value="warning">Warnings</option>
+                  <option value="success">Success</option>
+                  <option value="info">Info</option>
+                </select>
+              </div>
+              <div class="col-md-2">
+                <select id="np-source" class="form-select form-select-sm">
+                  <option value="">All sources</option>
+                  <option value="run_manager">Run Manager</option>
+                  <option value="playground">Playground</option>
+                  <option value="settings">Settings</option>
+                  <option value="tools">Tools</option>
+                  <option value="models">Models</option>
+                  <option value="system">System</option>
+                </select>
+              </div>
+              <div class="col-md-6">
+                <input id="np-search" type="search" class="form-control form-control-sm" placeholder="Search title, message, project, page…">
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="np-list"><div class="text-muted small py-4 text-center">Loading notifications…</div></div>
+      </div>
+    </section>
+  </main>
+  <div id="chege-footer"></div>
+</div>
+<script src="/assets/vendor/bootstrap.bundle.min.js"></script>
+<script src="/assets/vendor/adminlte.min.js"></script>
+<script src="/assets/app.js"></script>
+<script src="/assets/js/notifications.js"></script>
+</body>
+</html>

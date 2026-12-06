@@ -499,6 +499,99 @@ pre.doc-code.dark {
   font-size: .78em;
   color: var(--chege-muted);
 }
+
+/* Notification Bell dropdown, timestamped alerts, and /notifications page */
+.chege-notif-btn { padding-inline: .6rem; }
+.chege-notif-badge {
+  position: absolute; top: -5px; right: -6px;
+  min-width: 18px; height: 18px; padding: 0 5px;
+  border-radius: 999px; background: #dc2626; color: #fff;
+  font-size: .68rem; font-weight: 700; line-height: 18px; text-align: center;
+}
+.chege-notif-menu {
+  width: 380px; max-width: 92vw;
+  border: 1px solid var(--chege-border);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, .18);
+  overflow: hidden;
+}
+.chege-notif-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: .65rem .85rem; border-bottom: 1px solid var(--chege-border);
+  background: var(--chege-surface-alt);
+}
+.chege-notif-counts { font-size: .74rem; color: var(--chege-muted); }
+.chege-notif-filters {
+  display: flex; gap: .35rem; padding: .45rem .85rem;
+  border-bottom: 1px solid var(--chege-border);
+}
+.chege-nf-pill {
+  border: 1px solid var(--chege-border); background: transparent; color: var(--chege-muted);
+  border-radius: 999px; font-size: .72rem; padding: .15rem .55rem; cursor: pointer;
+}
+.chege-nf-pill.active {
+  background: var(--chege-accent-soft); color: var(--chege-accent-strong);
+  border-color: var(--chege-accent); font-weight: 600;
+}
+.chege-notif-list { max-height: 340px; overflow-y: auto; }
+.chege-notif-empty {
+  display: flex; flex-direction: column; align-items: center; padding: 1.75rem 1rem; text-align: center;
+}
+.chege-notif-item {
+  display: flex; align-items: flex-start; gap: .6rem;
+  padding: .6rem .85rem; border-bottom: 1px solid var(--chege-border);
+  cursor: pointer; transition: background .12s ease;
+}
+.chege-notif-item:hover { background: var(--chege-surface-alt); }
+.chege-notif-item.is-unread { background: rgba(99, 102, 241, .07); }
+.chege-notif-icon { padding-top: .15rem; flex-shrink: 0; }
+.chege-notif-body { flex: 1; font-size: .8rem; line-height: 1.35; }
+.chege-notif-item.is-unread .chege-notif-msg { font-weight: 600; }
+.chege-notif-meta {
+  display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .2rem;
+  font-size: .72rem; color: var(--chege-muted);
+}
+.chege-notif-row-actions { display: flex; align-items: center; gap: .35rem; flex-shrink: 0; }
+.chege-unread-dot {
+  width: 8px; height: 8px; border-radius: 50%; background: var(--chege-accent); display: inline-block;
+}
+.chege-notif-del {
+  border: 0; background: transparent; color: var(--chege-muted);
+  padding: .1rem .25rem; cursor: pointer; opacity: .6;
+}
+.chege-notif-del:hover { opacity: 1; color: #dc2626; }
+.chege-notif-footer {
+  padding: .55rem .85rem; text-align: center;
+  border-top: 1px solid var(--chege-border); background: var(--chege-surface-alt);
+}
+.chege-alert-time {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .74rem; opacity: .82;
+  padding: .1rem .4rem; border-radius: 999px;
+  background: rgba(15, 23, 42, .08);
+}
+[data-bs-theme="dark"] .chege-alert-time { background: rgba(255, 255, 255, .1); }
+.waiting-bubble {
+  display: flex; align-items: center; gap: .6rem;
+  border: 1px dashed var(--chege-accent); background: var(--chege-accent-soft);
+  color: var(--chege-accent-strong); font-size: .85rem; font-weight: 600;
+}
+.notif-page-card {
+  border: 1px solid var(--chege-border); border-left: 4px solid var(--chege-border);
+  border-radius: .6rem; padding: .85rem 1rem; margin-bottom: .65rem;
+  background: var(--chege-surface);
+}
+.notif-page-card.is-unread {
+  border-left-color: var(--chege-accent); background: rgba(99, 102, 241, .05);
+}
+.notif-page-card.kind-danger { border-left-color: #dc2626; }
+.notif-page-card.kind-warning { border-left-color: #d97706; }
+.notif-page-card.kind-success { border-left-color: #16a34a; }
+.notif-details-pre {
+  margin: .4rem 0 0; padding: .55rem .7rem; border-radius: .4rem;
+  background: #0f172a; color: #e2e8f0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .76rem; max-height: 220px; overflow: auto;
+}
 .composer { border-top: 1px solid var(--chege-border); padding: .9rem; box-shadow: none; }
 .composer textarea { resize: none; min-height: 76px; }
 .composer-row { display: flex; gap: .5rem; align-items: flex-end; }

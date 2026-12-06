@@ -343,6 +343,7 @@ async def reset_app(
         Checkpoint,
         Event,
         Message,
+        Notification,
         Project,
         Run,
         Session as ThreadSession,
@@ -386,9 +387,11 @@ async def reset_app(
             ("sessions", ThreadSession),
             ("policies", ApprovalPolicy),
             ("projects", Project),
+            ("notifications", Notification),
         ):
             rows = db.exec(select(model_cls)).all()
-            deleted[key] = len(rows)
+            if key in deleted:
+                deleted[key] = len(rows)
             for row in rows:
                 db.delete(row)
         db.commit()

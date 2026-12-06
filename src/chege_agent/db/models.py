@@ -141,3 +141,21 @@ class Checkpoint(SQLModel, table=True):
     git_ref: str = Field(default="")
     summary: str = Field(default="")
     created_at: datetime = Field(default_factory=utc_now)
+
+
+class Notification(SQLModel, table=True):
+    __tablename__ = "notifications"
+
+    id: str = Field(default_factory=generate_uuid, primary_key=True)
+    title: str = Field(default="")
+    message: str = Field(default="")
+    kind: str = Field(default="info", index=True)  # info | success | warning | danger
+    source: str = Field(default="system", index=True)  # playground | run_manager | settings | tools | models | system
+    page: str = Field(default="")
+    project_slug: Optional[str] = Field(default=None, index=True)
+    session_id: Optional[str] = Field(default=None)
+    run_id: Optional[str] = Field(default=None)
+    details_json: Optional[str] = Field(default=None)
+    is_read: bool = Field(default=False, index=True)
+    read_at: Optional[datetime] = Field(default=None)
+    created_at: datetime = Field(default_factory=utc_now, index=True)

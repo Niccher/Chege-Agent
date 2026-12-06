@@ -4,6 +4,7 @@ from chege_agent.api.v1.events_router import router as events_router
 from chege_agent.api.v1.files_router import router as files_router
 from chege_agent.api.v1.mcp_router import router as mcp_router
 from chege_agent.api.v1.models_router import router as models_router
+from chege_agent.api.v1.notifications_router import router as notifications_router
 from chege_agent.api.v1.projects_router import router as projects_router
 from chege_agent.api.v1.runs_router import router as runs_router
 from chege_agent.api.v1.sessions_router import router as sessions_router
@@ -22,5 +23,6 @@ api_v1_router.include_router(files_router)
 api_v1_router.include_router(mcp_router)
 api_v1_router.include_router(settings_router)
 api_v1_router.include_router(models_router)
+api_v1_router.include_router(notifications_router)
 api_v1_router.include_router(providers_router)
 api_v1_router.include_router(tools_router)

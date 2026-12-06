@@ -145,6 +145,7 @@ def create_app() -> FastAPI:
             "/setup": "setup.html",
             "/settings": "settings.html",
             "/tools": "tools.html",
+            "/notifications": "notifications.html",
             "/models": "models.html",
             "/api": "api.html",
             "/security": "security.html",
