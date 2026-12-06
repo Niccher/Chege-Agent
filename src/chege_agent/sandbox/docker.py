@@ -29,8 +29,8 @@ SANDBOX_BASE_IMAGE_PRESETS: list[dict[str, str]] = [
         "manager": "dnf",
     },
     {
-        "image": "rockylinux:9",
-        "label": "Rocky Linux 9 (Enterprise RPM / dnf)",
+        "image": "rockylinux:9-minimal",
+        "label": "Rocky Linux 9 Minimal (Enterprise RPM / microdnf)",
         "distro": "rocky",
         "manager": "dnf",
     },
@@ -216,8 +216,14 @@ class DockerSandbox(BaseSandbox):
 
         project_tag = self._project_image_tag()
         try:
-            client.images.get(project_tag)
-            return project_tag
+            existing_img = client.images.get(project_tag)
+            labels = getattr(existing_img, "labels", None) or {}
+            recorded_base = (labels.get("chege.base_image") or "").strip()
+            if not recorded_base or recorded_base == self.image:
+                return project_tag
+            logger.info(
+                f"Base image changed for {self.project_slug} ({recorded_base} -> {self.image}); rebuilding {project_tag}"
+            )
         except ImageNotFound:
             pass
         except Exception:
@@ -246,6 +252,7 @@ class DockerSandbox(BaseSandbox):
         )
         dockerfile = (
             f"FROM {self.image}\n"
+            f'LABEL chege.base_image="{self.image}"\n'
             f"USER root\n"
             f"RUN {bootstrap_cmd}\n"
             f"USER 10001:10001\n"
@@ -602,7 +609,7 @@ class DockerSandbox(BaseSandbox):
             client = self._get_client()
             base_image = self._ensure_bootstrapped_image(client)
             target_tag = self._project_image_tag()
-            dockerfile = f"FROM {base_image}\nUSER root\n{run_line}\nUSER 10001:10001\n"
+            dockerfile = f'FROM {base_image}\nLABEL chege.base_image="{self.image}"\nUSER root\n{run_line}\nUSER 10001:10001\n'
             logger.info(
                 f"Installing {mgr} packages {packages} into {target_tag} (base={base_image})"
             )
@@ -710,25 +717,41 @@ class DockerSandbox(BaseSandbox):
         from docker.errors import NotFound
 
         client = self._get_client()
+        container = None
         try:
             container = client.containers.get(self.container_name)
-            container.remove(force=True)
-            self._processes.clear()
-            _PROJECT_LAST_USED.pop(self.project_slug, None)
-            record_sandbox_event(
-                project_slug=self.project_slug,
-                action=action,
-                container_name=self.container_name,
-                image_tag=self._project_image_tag(),
-                base_image=self.image,
-                status="ok",
-                details=reason,
-                session_id=self._session_id,
-                run_id=self._run_id,
-            )
-            return True
         except NotFound:
+            # Case-insensitive fallback (e.g. lowercased image slug 'wow-c-and-cpp'
+            # matching mixed-case container 'chege-agent-sandbox-Wow-c-and-cpp').
+            target_lc = self.container_name.lower()
+            prefix_lc = f"{self.container_prefix}-".lower()
+            try:
+                for c in client.containers.list(all=True):
+                    cname = (c.name or "").lstrip("/")
+                    if cname.lower().startswith(prefix_lc) and cname.lower() == target_lc:
+                        container = c
+                        break
+            except Exception:
+                container = None
+        if container is None:
             return False
+
+        actual_name = (container.name or self.container_name).lstrip("/")
+        container.remove(force=True)
+        self._processes.clear()
+        _PROJECT_LAST_USED.pop(self.project_slug, None)
+        record_sandbox_event(
+            project_slug=self.project_slug,
+            action=action,
+            container_name=actual_name,
+            image_tag=self._project_image_tag(),
+            base_image=self.image,
+            status="ok",
+            details=reason,
+            session_id=self._session_id,
+            run_id=self._run_id,
+        )
+        return True
 
     def remove_image(self, *, reason: str = "Removed via API") -> dict[str, bool]:
         from docker.errors import ImageNotFound

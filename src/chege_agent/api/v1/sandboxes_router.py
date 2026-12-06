@@ -40,16 +40,28 @@ def _project_base_image(project: Project | None, settings: Settings) -> str:
     return settings.default_sandbox_image
 
 
+def _resolve_project(project_slug: str, db: Session) -> tuple[str, Project | None]:
+    """Resolve `project_slug` (exact first, then case-insensitive for lowercased Docker tags)."""
+    proj = db.exec(select(Project).where(Project.slug == project_slug)).first()
+    if proj:
+        return proj.slug, proj
+    target_lc = (project_slug or "").lower()
+    for candidate in db.exec(select(Project)).all():
+        if candidate.slug.lower() == target_lc:
+            return candidate.slug, candidate
+    return project_slug, None
+
+
 def _make_sandbox(project_slug: str, settings: Settings, db: Session) -> DockerSandbox:
-    project = db.exec(select(Project).where(Project.slug == project_slug)).first()
+    canonical_slug, project = _resolve_project(project_slug, db)
     base_image = _project_base_image(project, settings)
     return DockerSandbox(
-        workspace_root=settings.project_root(project_slug),
-        project_slug=project_slug,
+        workspace_root=settings.project_root(canonical_slug),
+        project_slug=canonical_slug,
         image=base_image,
         docker_host=settings.docker_socket_proxy,
         container_prefix=settings.sandbox_container_prefix,
-        host_workspace_root=settings.host_project_root(project_slug),
+        host_workspace_root=settings.host_project_root(canonical_slug),
     )
 
 
@@ -107,16 +119,18 @@ def list_sandboxes(
                     "active_run": run_mgr.has_active_run_for_project(slug),
                 })
 
+            project_map_lc = {p.slug.lower(): p.slug for p in projects}
             for img in client.images.list():
                 for tag in (img.tags or []):
                     if not tag.startswith(img_prefix):
                         continue
                     slug_part = tag[len(img_prefix):].split(":", 1)[0]
+                    canonical_slug = project_map_lc.get(slug_part.lower(), slug_part)
                     attrs = getattr(img, "attrs", {}) or {}
                     images_out.append({
                         "id": img.short_id,
                         "tag": tag,
-                        "project_slug": slug_part,
+                        "project_slug": canonical_slug,
                         "size_bytes": int(attrs.get("Size") or 0),
                         "created_at": attrs.get("Created") or "",
                     })

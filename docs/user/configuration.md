@@ -48,6 +48,8 @@ The console shows and edits the fields below. The provider picker lists `llama_c
 | `run_timeout_seconds` | `600` | Maximum time for a whole run. |
 | `provider_timeout_seconds` | `120` | Timeout for a single provider request. |
 | `sandbox_backend` | `docker` | Read-only in this build; always `docker`. |
+| `sandbox_idle_ttl_minutes` | `60` | Idle minutes before the background reaper stops/removes an unused project sandbox container (derived images are preserved so the next run restarts in <0.5s). Set `0` to disable. |
+| `sandbox_base_image` (per-project) | `chege-agent-sandbox-polyglot:latest` | Optional per-project Docker base image in `Project.settings_json` (`chege-agent-sandbox-polyglot:latest` [Debian 13 slim], `fedora:41`, `rockylinux:9-minimal`, or `alpine:3.21`). Non-Debian images are auto-bootstrapped with `bash`, `git`, and UID `10001`. |
 | `llamacpp_url` | `http://host.docker.internal:8080/v1` | Endpoint used when `default_provider=llama_cpp`. |
 | `llamacpp_model` | — | Active GGUF model (changing it requires a llama-server restart). |
 | `llamacpp_ctx` | `8192` | llama-server context (`n_ctx`); requires a restart. |

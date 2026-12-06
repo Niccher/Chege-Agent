@@ -67,7 +67,29 @@ async def _idle_sandbox_reaper_loop() -> None:
                 if run_mgr.has_active_run_for_project(slug):
                     continue
                 last_used = get_project_last_used(slug)
-                if last_used is not None and last_used < cutoff:
+                is_idle = False
+                if last_used is not None:
+                    is_idle = last_used < cutoff
+                else:
+                    # Fallback after server restart: inspect container StartedAt / Created timestamp
+                    try:
+                        from datetime import datetime, timezone
+                        attrs = getattr(c, "attrs", {}) or {}
+                        ts_raw = (attrs.get("State") or {}).get("StartedAt") or attrs.get("Created") or ""
+                        if ts_raw and not str(ts_raw).startswith("0001-01-01"):
+                            ts_norm = str(ts_raw).replace("Z", "+00:00")
+                            if "." in ts_norm:
+                                head, rest = ts_norm.split(".", 1)
+                                tz_idx = max(rest.find("+"), rest.find("-"))
+                                frac = rest[:tz_idx][:6] if tz_idx != -1 else rest[:6]
+                                tz = rest[tz_idx:] if tz_idx != -1 else "+00:00"
+                                ts_norm = f"{head}.{frac}{tz}"
+                            dt = datetime.fromisoformat(ts_norm)
+                            age_sec = (datetime.now(timezone.utc) - dt.astimezone(timezone.utc)).total_seconds()
+                            is_idle = age_sec >= (ttl_min * 60)
+                    except Exception:
+                        is_idle = False
+                if is_idle:
                     sbx = DockerSandbox(
                         workspace_root=settings.project_root(slug),
                         project_slug=slug,

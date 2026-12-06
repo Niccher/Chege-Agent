@@ -246,3 +246,20 @@ Editable fields and their defaults:
 | `openai_max_tokens` | — | |
 
 `default_context_window` is a real consumed setting: tool-schema tokens and a completion reserve are subtracted before building history. It is distinct from the llama-server context (`CHEGE_LLAMACPP_CTX` / `n_ctx`), which requires `bash scripts/llamacpp.sh restart` on the host to take effect. Only the selected runner's panel settings are used, though a run in the playground can override the provider.
+
+---
+
+## Sandboxes & Multi-Format Attachment Endpoints
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/v1/sandboxes` | List live Chege-managed sandbox containers, derived project images, base-image presets, and `idle_ttl_minutes`. |
+| `GET` | `/api/v1/sandboxes/events` | Persistent chronological `SandboxEvent` audit log (optional `?project_slug=...&limit=100`). |
+| `DELETE` | `/api/v1/sandboxes/containers/{project_slug}` | Stop & remove a project's sandbox container (preserves derived image; returns `409` if a run is active unless `?force=true`). |
+| `DELETE` | `/api/v1/sandboxes/images/{project_slug}` | Remove container + derived project image for a clean reset to the project's base image (`409` if active run). |
+| `POST` | `/api/v1/sandboxes/recreate/{project_slug}` | Immediately spin up a fresh hardened sandbox container for the project (`409` if active run). |
+| `POST` | `/api/v1/sandboxes/prune` | Remove stopped Chege sandbox containers and untagged dangling image layers. |
+| `POST` | `/api/v1/files/upload` | Upload base64 images (`PNG/JPEG/WEBP/GIF`) or documents (`PDF`, `DOCX`, `TXT`, `MD`, `CSV`, `JSON`, `YAML`, `XML`, code) under `.chege/uploads/` (10 MB max, signature-validated). |
+| `GET` | `/api/v1/files/preview` | Return preview metadata and extracted text for uploaded `.pdf`, `.docx`, or plain-text/code files (`?project_slug=...&path=...`). |
+
+Per-project sandbox base images can be set on `POST /api/v1/projects` (`sandbox_base_image`) or updated via `PUT /api/v1/projects/{project_slug}/settings`. Deleting a project via `DELETE /api/v1/projects/{project_slug}` automatically removes its sandbox container and derived image.

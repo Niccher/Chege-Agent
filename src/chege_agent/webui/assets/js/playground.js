@@ -10,7 +10,7 @@
     currentStep: 0, reasoningStepText: '', reasoningStepCount: 0,
     waitingTimer: null, waitingStartedAt: null,
     treeNodes: [], collapsedDirs: new Set(), activeFile: null,
-    inlineContent: '', inspectorFile: null, inspectorContent: '', inspectorWrap: false,
+    inlineContent: '', inspectorFile: null, inspectorContent: '', inspectorWrap: false, inspectorMdPreview: true,
     lastFailure: null, lastPrompt: ''
   };
   const RESUME_KEY = 'chege-run-resume';
@@ -1351,6 +1351,47 @@
     }
   }
 
+  function isMarkdownPath(path) {
+    return /\.(md|markdown)$/i.test(String(path || ''));
+  }
+
+  function isRasterImagePath(path, mime) {
+    const m = String(mime || '').toLowerCase();
+    if (m.startsWith('image/') && !m.includes('svg')) return true;
+    return /\.(png|jpe?g|webp|gif)$/i.test(String(path || ''));
+  }
+
+  function isExtractableDocPath(path) {
+    return /\.(pdf|docx)$/i.test(String(path || ''));
+  }
+
+  function resolveRelativeWorkspacePath(baseFile, relRef) {
+    const clean = String(relRef || '').trim();
+    if (!clean || /^(https?:|data:|\/|#)/i.test(clean)) return null;
+    const baseParts = String(baseFile || '').split('/').slice(0, -1);
+    const parts = baseParts.concat(clean.split('/'));
+    const out = [];
+    for (const part of parts) {
+      if (!part || part === '.') continue;
+      if (part === '..') { if (out.length) out.pop(); }
+      else out.push(part);
+    }
+    return out.join('/');
+  }
+
+  function renderInspectorMarkdown(container, content, filePath) {
+    if (!container) return;
+    container.innerHTML = Chege.markdown(content || '');
+    container.querySelectorAll('img').forEach((img) => {
+      const rawSrc = img.getAttribute('src') || '';
+      const resolved = resolveRelativeWorkspacePath(filePath, rawSrc);
+      if (resolved && isRasterImagePath(resolved, '')) {
+        img.src = mediaUrlFor(resolved);
+      }
+    });
+    container.querySelectorAll('pre code').forEach((el) => Chege.highlight(el));
+  }
+
   async function loadFile(path) {
     try {
       const data = await Chege.api(`/files/content?project_slug=${encodeURIComponent(state.project)}&filepath=${encodeURIComponent(path)}`);
@@ -1374,6 +1415,31 @@
         codeEl.className = data.language && data.language !== 'plaintext' ? `language-${data.language}` : '';
         codeEl.textContent = data.content || '';
         Chege.highlight(codeEl);
+      } else if (isRasterImagePath(path, data.mime_type)) {
+        preEl?.classList.add('d-none');
+        if (binNote) {
+          const url = mediaUrlFor(path);
+          binNote.classList.remove('d-none');
+          binNote.innerHTML = `<img class="inline-image-preview" src="${esc(url)}" alt="${esc(path)}">
+            <div class="text-center small text-muted">${esc(data.mime_type || 'image')} · ${esc(formatBytes(data.size_bytes))}</div>`;
+        }
+      } else if (isExtractableDocPath(path)) {
+        preEl?.classList.remove('d-none');
+        binNote?.classList.add('d-none');
+        try {
+          const qs = new URLSearchParams({ project_slug: state.project, path });
+          const prev = await Chege.api('/files/preview?' + qs.toString());
+          state.inlineContent = prev.content || '';
+          const codeEl = $('code-view');
+          codeEl.className = '';
+          codeEl.textContent = prev.content || '(No extractable text)';
+        } catch (err) {
+          preEl?.classList.add('d-none');
+          if (binNote) {
+            binNote.classList.remove('d-none');
+            binNote.textContent = `Could not extract preview: ${err.message}`;
+          }
+        }
       } else {
         preEl?.classList.add('d-none');
         if (binNote) {
@@ -1442,16 +1508,81 @@
       }
       $('inspector-chips').innerHTML = chips.join('');
 
+      const mdWrap = $('inspector-markdown-wrap');
+      const mdToggle = $('inspector-md-toggle');
       const codeWrap = $('inspector-code-wrap');
       const binWrap = $('inspector-binary-wrap');
       const copyBtn = $('inspector-copy-btn');
       const wrapBtn = $('inspector-wrap-btn');
+
+      mdWrap?.classList.add('d-none');
+      mdToggle?.classList.add('d-none');
+
       if (data.kind === 'text') {
-        codeWrap?.classList.remove('d-none');
         binWrap?.classList.add('d-none');
         if (copyBtn) copyBtn.disabled = false;
         if (wrapBtn) wrapBtn.disabled = false;
         renderCodeWithLineNumbers($('inspector-code-lines'), data.content || '', data.language || 'plaintext');
+
+        if (isMarkdownPath(path) && mdWrap && mdToggle) {
+          state.inspectorMdPreview = true;
+          renderInspectorMarkdown(mdWrap, data.content || '', path);
+          mdWrap.classList.remove('d-none');
+          codeWrap?.classList.add('d-none');
+          mdToggle.classList.remove('d-none');
+          mdToggle.innerHTML = '<i class="fas fa-code"></i> Source';
+        } else {
+          codeWrap?.classList.remove('d-none');
+        }
+      } else if (isRasterImagePath(path, data.mime_type)) {
+        codeWrap?.classList.add('d-none');
+        if (copyBtn) copyBtn.disabled = true;
+        if (wrapBtn) wrapBtn.disabled = true;
+        if (binWrap) {
+          const url = mediaUrlFor(path);
+          binWrap.classList.remove('d-none');
+          binWrap.innerHTML = `<div class="inspector-image-stage">
+            <div class="inspector-image-frame">
+              <img id="inspector-rendered-img" src="${esc(url)}" alt="${esc(path)}">
+            </div>
+            <div class="small text-muted d-flex flex-wrap align-items-center justify-content-center gap-2">
+              <span id="inspector-img-dims"></span>
+              <span>MIME: <code>${esc(data.mime_type || 'image')}</code></span>
+              <span>Size: <strong>${esc(formatBytes(data.size_bytes))}</strong></span>
+              <a class="btn btn-xs btn-outline-primary" href="${esc(url)}" target="_blank" rel="noopener"><i class="fas fa-up-right-from-square me-1"></i>Open raw</a>
+            </div>
+          </div>`;
+          const imgEl = $('inspector-rendered-img');
+          if (imgEl) {
+            imgEl.addEventListener('load', () => {
+              const dimEl = $('inspector-img-dims');
+              if (dimEl && imgEl.naturalWidth) {
+                dimEl.innerHTML = `Dimensions: <strong>${imgEl.naturalWidth} × ${imgEl.naturalHeight}px</strong>`;
+              }
+            });
+          }
+        }
+      } else if (isExtractableDocPath(path)) {
+        binWrap?.classList.add('d-none');
+        codeWrap?.classList.remove('d-none');
+        if (copyBtn) copyBtn.disabled = false;
+        if (wrapBtn) wrapBtn.disabled = false;
+        try {
+          const qs = new URLSearchParams({ project_slug: state.project, path });
+          const prev = await Chege.api('/files/preview?' + qs.toString());
+          state.inspectorContent = prev.content || '';
+          renderCodeWithLineNumbers($('inspector-code-lines'), prev.content || '(No extractable text)', 'plaintext');
+        } catch (err) {
+          codeWrap?.classList.add('d-none');
+          if (binWrap) {
+            binWrap.classList.remove('d-none');
+            binWrap.innerHTML = `<div class="binary-info-card">
+              <i class="fas fa-file-circle-exclamation fa-2x mb-2 text-warning"></i>
+              <div class="fw-bold mb-1">Could not extract document preview</div>
+              <div class="small text-muted">${esc(err.message)}</div>
+            </div>`;
+          }
+        }
       } else {
         codeWrap?.classList.add('d-none');
         if (copyBtn) copyBtn.disabled = true;
@@ -2625,6 +2756,21 @@
         const orig = btn.innerHTML;
         btn.innerHTML = '<i class="fas fa-check"></i> Copied';
         setTimeout(() => { btn.innerHTML = orig; }, 1200);
+      }
+    });
+    $('inspector-md-toggle')?.addEventListener('click', () => {
+      state.inspectorMdPreview = !state.inspectorMdPreview;
+      const mdWrap = $('inspector-markdown-wrap');
+      const codeWrap = $('inspector-code-wrap');
+      const toggle = $('inspector-md-toggle');
+      if (state.inspectorMdPreview) {
+        mdWrap?.classList.remove('d-none');
+        codeWrap?.classList.add('d-none');
+        if (toggle) toggle.innerHTML = '<i class="fas fa-code"></i> Source';
+      } else {
+        mdWrap?.classList.add('d-none');
+        codeWrap?.classList.remove('d-none');
+        if (toggle) toggle.innerHTML = '<i class="fas fa-eye"></i> Preview';
       }
     });
     $('inspector-wrap-btn')?.addEventListener('click', () => {

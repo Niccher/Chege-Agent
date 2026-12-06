@@ -56,6 +56,12 @@
           <tr><td>GET</td><td><code>/files?project_slug=…</code></td><td>200</td><td>Flat workspace file list.</td></tr>
           <tr><td>GET</td><td><code>/files/tree?project_slug=&amp;max_depth=8&amp;max_nodes=500</code></td><td>200</td><td>Nested tree view (directories, files, symlinks); <code>truncated</code> signals depth/node limits. The flat list, content and diff endpoints still work.</td></tr>
           <tr><td>GET</td><td><code>/files/content?project_slug=&amp;filepath=</code></td><td>200</td><td>File contents (text, ≤5 MB).</td></tr>
+          <tr><td>POST</td><td><code>/files/upload</code></td><td>200</td><td>Upload base64 images (PNG/JPEG/WEBP/GIF) or documents (PDF, DOCX, TXT, MD, CSV, JSON, code) under <code>.chege/uploads/</code>.</td></tr>
+          <tr><td>GET</td><td><code>/files/preview?project_slug=&amp;path=</code></td><td>200</td><td>Extracted text &amp; metadata preview for uploaded PDF, DOCX, and text/code files.</td></tr>
+          <tr><td>GET</td><td><code>/sandboxes</code></td><td>200</td><td>Live Chege-managed sandbox containers, derived images, base-image presets, and idle TTL.</td></tr>
+          <tr><td>GET</td><td><code>/sandboxes/events?project_slug=…</code></td><td>200</td><td>Persistent chronological <code>SandboxEvent</code> lifecycle log (project, thread, run, image, packages, duration).</td></tr>
+          <tr><td>DELETE</td><td><code>/sandboxes/containers/{slug}</code> / <code>/sandboxes/images/{slug}</code></td><td>200 / 409</td><td>Remove a project's sandbox container or reset its derived image (<code>409</code> if a run is active).</td></tr>
+          <tr><td>POST</td><td><code>/sandboxes/recreate/{slug}</code> / <code>/sandboxes/prune</code></td><td>200 / 409</td><td>Spin up a fresh sandbox container immediately, or prune stopped containers and dangling image layers.</td></tr>
           <tr><td>GET</td><td><code>/files/diff?project_slug=…</code></td><td>200</td><td>Uncommitted Git diff.</td></tr>
           <tr><td>POST</td><td><code>/files/commit</code></td><td>200</td><td>Commit workspace changes.</td></tr>
           <tr><td>GET / PUT / POST</td><td><code>/providers…</code></td><td>200</td><td>List, activate and test LLM providers.</td></tr>

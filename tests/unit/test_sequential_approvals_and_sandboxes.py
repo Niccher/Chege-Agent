@@ -106,7 +106,8 @@ async def test_sequential_approvals_never_collide_and_wait_for_finish(tmp_path: 
         assert len(approval_evts) == 2
         payload2 = json.loads(approval_evts[1].payload_json)
         assert len(payload2["pending"]) == 1
-        assert payload2["queue_total"] == 1
+        assert payload2["queue_index"] == 2
+        assert payload2["queue_total"] == 2
         tc2_id = payload2["pending"][0]["id"]
         assert tc2_id != tc1_id
 
@@ -129,7 +130,7 @@ def test_validate_base_image_and_sandboxes_api(tmp_path: Path, monkeypatch):
     import chege_agent.db.database as db_mod
 
     assert validate_base_image_name("fedora:41") == "fedora:41"
-    assert validate_base_image_name("rockylinux:9") == "rockylinux:9"
+    assert validate_base_image_name("rockylinux:9-minimal") == "rockylinux:9-minimal"
     assert validate_base_image_name("alpine:3.21") == "alpine:3.21"
     with pytest.raises(ValueError):
         validate_base_image_name("bad image; rm -rf /")
@@ -228,5 +229,35 @@ async def test_docker_sandbox_supports_dnf_apk_auto_and_bootstrap(tmp_path: Path
     # First build = automatic bootstrap layer from fedora:41; second = dnf install
     assert len(built_dockerfiles) == 2
     assert "FROM fedora:41" in built_dockerfiles[0][1]
+    assert 'LABEL chege.base_image="fedora:41"' in built_dockerfiles[0][1]
     assert "10001" in built_dockerfiles[0][1]
     assert "dnf install -y gcc make" in built_dockerfiles[1][1]
+
+
+def test_remove_container_matches_mixed_case_slug_from_lowercased_image_tag(tmp_path: Path):
+    """Clicking Reset on derived image 'chege-agent-sandbox-img-wow-c-and-cpp:latest'
+    must still find and remove mixed-case container 'chege-agent-sandbox-Wow-c-and-cpp'.
+    """
+    removed = []
+
+    class _FakeContainer:
+        name = "chege-agent-sandbox-Wow-c-and-cpp"
+
+        def remove(self, force=True):
+            removed.append((self.name, force))
+
+    class _FakeContainers:
+        def get(self, name):
+            from docker.errors import NotFound
+            raise NotFound("exact case miss")
+
+        def list(self, all=True):
+            return [_FakeContainer()]
+
+    class _FakeClient:
+        containers = _FakeContainers()
+
+    sbx = DockerSandbox(tmp_path, "wow-c-and-cpp", container_prefix="chege-agent-sandbox")
+    sbx._client = _FakeClient()
+    assert sbx.remove_container(reason="reset test") is True
+    assert removed == [("chege-agent-sandbox-Wow-c-and-cpp", True)]

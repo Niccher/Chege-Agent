@@ -97,7 +97,26 @@ erDiagram
         string run_id FK
         datetime created_at
     }
+
+    SANDBOX_EVENT {
+        string id PK
+        string project_slug
+        string session_id
+        string run_id
+        string action
+        string container_name
+        string image_tag
+        string base_image
+        string manager
+        string packages_json
+        string status
+        int duration_ms
+        string details
+        datetime created_at
+    }
 ```
+
+**Sandbox lifecycle audit table.** `sandbox_events` persists every container spin-up, start, removal, idle reap, base-image bootstrap, package build, and prune action (`container.created`, `container.started`, `container.removed`, `container.reaped`, `image.bootstrapped`, `image.built`, `image.removed`, `sandbox.pruned`) linked to `project_slug`, `session_id` (chat thread), and `run_id`. Uploaded images and documents (`PDF`, `DOCX`, `TXT`, `MD`, `CSV`, `JSON`, code) are stored under `<project>/.chege/uploads/`.
 
 **Tool governance tables.** `tool_settings` holds the per-tool governance state written by `PATCH /api/v1/tools/{tool_name}`: `enabled` (default `true`) and `grant_mode` (`none` by default, or `prompt_once`). Disabled tools are excluded from the model's tool schemas and blocked again at execution time; `prompt_once` grants are requested once per run, recorded in `tool_grants`, and enforced there. These are checked before the per-run approval policy (`auto_edit` by default; `ask_all` or `full_auto` selectable), so disabled tools and grants hold even in `full_auto`. `ApprovalPolicy` remains **unused** and grants must not be described as using it.
 

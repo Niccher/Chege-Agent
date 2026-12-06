@@ -323,7 +323,7 @@
           <select id="new-project-sandbox-image" class="form-control form-control-sm">
             <option value="">Debian 13 + Python 3.12 (Default · apt / pip)</option>
             <option value="fedora:41">Fedora 41 (RPM · dnf)</option>
-            <option value="rockylinux:9">Rocky Linux 9 (Enterprise RPM · dnf)</option>
+            <option value="rockylinux:9-minimal">Rocky Linux 9 Minimal (Enterprise RPM · microdnf)</option>
             <option value="alpine:3.21">Alpine 3.21 (Lightweight · apk)</option>
           </select>
           <span class="chege-setting-help">Non-Debian images are automatically bootstrapped on first run with bash, git, and isolated UID 10001.</span>
@@ -426,11 +426,13 @@
                 <span id="inspector-filepath" class="text-truncate fw-semibold"></span>
               </div>
               <div class="inspector-actions d-flex align-items-center gap-1 flex-shrink-0">
+                <button id="inspector-md-toggle" type="button" class="btn btn-xs btn-outline-info d-none" title="Toggle Markdown preview and source"><i class="fas fa-code"></i> Source</button>
                 <button id="inspector-wrap-btn" type="button" class="btn btn-xs btn-outline-secondary" title="Toggle word wrap"><i class="fas fa-align-left"></i> Wrap</button>
                 <button id="inspector-copy-btn" type="button" class="btn btn-xs btn-outline-primary" title="Copy file contents"><i class="fas fa-copy"></i> Copy</button>
               </div>
             </div>
             <div id="inspector-chips" class="inspector-chips"></div>
+            <div id="inspector-markdown-wrap" class="inspector-markdown-wrap d-none"></div>
             <div id="inspector-code-wrap" class="inspector-code-wrap">
               <div id="inspector-code-lines" class="inspector-code-lines"></div>
             </div>

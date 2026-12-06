@@ -1510,14 +1510,32 @@ class RunManager:
                         next_args = json.loads(next_tc.arguments_json or "{}")
                     except Exception:
                         next_args = {}
+                    # Compute cumulative position across this turn's approval batch
+                    # (e.g. Approval 2 of 3 instead of resetting to 1 of 2).
+                    batch_total = len(remaining_pending) + len(approvals)
+                    # Check previous tool.approval_required event to preserve original turn total
+                    try:
+                        from chege_agent.db.models import Event as _Evt
+                        prev_ev = db.exec(
+                            select(_Evt)
+                            .where(_Evt.run_id == run_id, _Evt.event_type == "tool.approval_required")
+                            .order_by(_Evt.seq.desc())
+                        ).first()
+                        if prev_ev and prev_ev.payload_json:
+                            prev_total = int(json.loads(prev_ev.payload_json).get("queue_total") or 0)
+                            if prev_total >= len(remaining_pending) + 1:
+                                batch_total = prev_total
+                    except Exception:
+                        pass
+                    queue_idx = max(1, batch_total - len(remaining_pending) + 1)
                     next_proposal = {
                         "id": next_tc.id,
                         "tool": next_tc.tool_name,
                         "arguments": next_args,
                         "risk": next_tc.risk,
                         "reason": f"Approval required for {next_tc.tool_name}",
-                        "queue_index": 1,
-                        "queue_total": len(remaining_pending),
+                        "queue_index": queue_idx,
+                        "queue_total": batch_total,
                     }
                     run = db.get(Run, run_id)
                     run.status = "awaiting_approval"
@@ -1530,8 +1548,8 @@ class RunManager:
                         {
                             "phase": "awaiting_approval",
                             "label": (
-                                f"Waiting for your approval ({len(remaining_pending)} remaining)"
-                                if len(remaining_pending) > 1
+                                f"Waiting for your approval ({queue_idx} of {batch_total})"
+                                if batch_total > 1
                                 else "Waiting for your approval"
                             ),
                             "step": 0,
@@ -1544,8 +1562,8 @@ class RunManager:
                         "tool.approval_required",
                         {
                             "pending": [next_proposal],
-                            "queue_index": 1,
-                            "queue_total": len(remaining_pending),
+                            "queue_index": queue_idx,
+                            "queue_total": batch_total,
                         },
                     )
                     return
