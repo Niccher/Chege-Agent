@@ -8,18 +8,43 @@ from fastapi.staticfiles import StaticFiles
 from chege_agent.api.v1 import api_v1_router
 from chege_agent.core.config import get_settings
 from chege_agent.core.logging import configure_logging, get_logger
-from chege_agent.db.database import init_db
-from chege_agent.version import __version__
+from chege_agent.db.database import get_db_engine, init_db
+from chege_agent.version import __version__, get_build_info
 
 logger = get_logger("main")
 
 
+def _mark_orphaned_runs_interrupted() -> int:
+    """Mark runs left in 'running' state after a server crash/restart as 'interrupted'."""
+    from sqlmodel import Session, select
+    from chege_agent.db.models import Run, utc_now
+
+    count = 0
+    try:
+        with Session(get_db_engine()) as db:
+            orphans = db.exec(select(Run).where(Run.status == "running")).all()
+            for run in orphans:
+                run.status = "interrupted"
+                run.completed_at = utc_now()
+                db.add(run)
+                count += 1
+            if count:
+                db.commit()
+    except Exception as exc:
+        logger.debug(f"Skipping startup orphan run sweep: {exc}")
+        return 0
+    return count
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup: configure logging, initialize database, and connect configured MCP servers
+    # Startup: configure logging, initialize database, sweep orphaned runs, connect MCP servers
     configure_logging()
     logger.info("Starting Chege Agent harness...")
     init_db()
+    interrupted = _mark_orphaned_runs_interrupted()
+    if interrupted:
+        logger.warning(f"Marked {interrupted} orphaned running run(s) as interrupted on startup.")
     from chege_agent.tools.mcp_manager import get_mcp_manager
     mcp_mgr = get_mcp_manager()
     await mcp_mgr.startup()
@@ -59,10 +84,13 @@ def create_app() -> FastAPI:
         response: Response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "SAMEORIGIN"
-        # This is a small, frequently redeployed local app. Force revalidation
-        # so a new deploy is never masked by a heuristically cached HTML page
-        # or asset (ETag/304 still keeps unchanged responses cheap).
-        response.headers["Cache-Control"] = "no-cache"
+        # Prevent stale cached UI across Docker rebuilds: HTML pages must never
+        # be served from browser cache; assets revalidate via ETag/304.
+        ct = response.headers.get("content-type", "")
+        if "text/html" in ct:
+            response.headers["Cache-Control"] = "no-store, max-age=0"
+        else:
+            response.headers["Cache-Control"] = "no-cache, must-revalidate"
         # Content Security Policy (SEC-06)
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
@@ -77,7 +105,7 @@ def create_app() -> FastAPI:
     # Health & Readiness probes (ENG-07)
     @app.get("/healthz", tags=["health"])
     def healthz():
-        return {"status": "ok", "version": __version__}
+        return {"status": "ok", **get_build_info()}
 
     @app.get("/readyz", tags=["health"])
     def readyz(response: Response):

@@ -133,10 +133,28 @@ def get_session(session_id: str, db: Session = Depends(get_db_session)):
     except Exception:
         todos = []
 
+    from chege_agent.db.models import Run
+    latest_run = db.exec(
+        select(Run).where(Run.session_id == session_id).order_by(Run.created_at.desc())
+    ).first()
+
     return {
         "session": session_rec.model_dump(),
         "messages": [m.model_dump() for m in messages],
         "todos": todos,
+        "latest_run": (
+            {
+                "id": latest_run.id,
+                "status": latest_run.status,
+                "model": latest_run.model,
+                "provider": latest_run.provider,
+                "duration_ms": latest_run.duration_ms,
+                "created_at": latest_run.created_at.isoformat() if latest_run.created_at else None,
+                "completed_at": latest_run.completed_at.isoformat() if latest_run.completed_at else None,
+            }
+            if latest_run
+            else None
+        ),
     }
 
 

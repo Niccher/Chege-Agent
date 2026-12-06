@@ -4,6 +4,7 @@ import json
 import re
 import time
 from typing import Any, Dict
+import httpx
 from sqlmodel import Session, select
 
 from chege_agent.agent.approval_engine import ApprovalEngine
@@ -102,8 +103,105 @@ class RunManager:
         )
         self._active_tasks[run_id] = task
 
+    async def resume_run(
+        self,
+        run_id: str,
+        *,
+        provider_name: str | None = None,
+        model_name: str | None = None,
+        policy_mode: str | None = None,
+        max_steps: int | None = None,
+    ) -> str:
+        """Resume a cancelled, failed, or interrupted run by launching a continuation run.
+
+        Repairs any orphaned assistant tool_calls in the session history so strict
+        provider APIs (Gemini, OpenAI, Anthropic) never reject the resumed context.
+        """
+        from chege_agent.core.config import get_settings
+
+        settings = get_settings()
+        engine = get_db_engine()
+        with Session(engine, expire_on_commit=False) as db:
+            prev = db.get(Run, run_id)
+            if not prev:
+                raise KeyError(f"Run {run_id} not found.")
+            if prev.status not in ("cancelled", "failed", "interrupted"):
+                raise ValueError(
+                    f"Run {run_id} has status '{prev.status}' and cannot be resumed. "
+                    "Only cancelled, failed, or interrupted runs can be resumed."
+                )
+
+            # Repair orphaned assistant tool_calls lacking matching tool results
+            msgs = db.exec(
+                select(Message)
+                .where(Message.session_id == prev.session_id)
+                .order_by(Message.created_at.asc())
+            ).all()
+            answered_ids = {m.tool_call_id for m in msgs if m.role == "tool" and m.tool_call_id}
+            for m in reversed(msgs):
+                if m.role == "assistant" and m.tool_calls_json:
+                    try:
+                        tcs = json.loads(m.tool_calls_json)
+                    except Exception:
+                        tcs = []
+                    for tc in tcs:
+                        tc_id = tc.get("id") if isinstance(tc, dict) else None
+                        fn = tc.get("function") if isinstance(tc, dict) else {}
+                        tc_name = (fn.get("name") if isinstance(fn, dict) else None) or "tool"
+                        if tc_id and tc_id not in answered_ids:
+                            db.add(
+                                Message(
+                                    session_id=prev.session_id,
+                                    role="tool",
+                                    tool_name=tc_name,
+                                    tool_call_id=tc_id,
+                                    content="Interrupted before completion — inspect workspace state and continue.",
+                                )
+                            )
+                    break
+
+            effective_provider = provider_name or prev.provider or settings.default_provider
+            effective_model = model_name or prev.model or "qwen2.5-coder:latest"
+            effective_policy = policy_mode or prev.policy_mode or "auto_edit"
+            effective_max_steps = max_steps or settings.max_steps
+
+            new_run = Run(
+                session_id=prev.session_id,
+                model=effective_model,
+                provider=effective_provider,
+                policy_mode=effective_policy,
+                status="running",
+            )
+            db.add(new_run)
+            db.commit()
+            db.refresh(new_run)
+            new_run_id = new_run.id
+            session_id = prev.session_id
+
+        continuation_prompt = (
+            "Continue from where the previous run was interrupted. "
+            "Check what is already in the workspace and complete the remaining work "
+            "without repeating already-finished steps."
+        )
+        await self.start_run(
+            run_id=new_run_id,
+            session_id=session_id,
+            user_prompt=continuation_prompt,
+            model_name=effective_model,
+            max_steps=effective_max_steps,
+            policy_mode=effective_policy,
+            provider_name=effective_provider,
+        )
+        return new_run_id
+
     def _parse_text_tool_calls(self, content: str) -> list[dict]:
-        """Strict text protocol parsing for models in text mode (AGT-06, SEC-05)."""
+        """Strict text protocol parsing for models in text mode (AGT-06, SEC-05).
+
+        Supports explicit `<tool_call>...</tool_call>` blocks first, and falls
+        back to a single standalone JSON object (bare or inside one fenced
+        ```json``` block) ONLY when the entire assistant message is that single
+        object and `"name"` matches a registered tool.
+        """
         calls = []
         pattern = r"<tool_call>\s*(.*?)\s*</tool_call>"
         for match in re.finditer(pattern, content, re.DOTALL):
@@ -117,7 +215,33 @@ class RunManager:
                     })
             except Exception:
                 continue
-        return calls
+        if calls:
+            return calls
+
+        # Safe fallback for small local models that omit <tool_call> wrappers
+        # and output a single JSON tool call as their entire response.
+        stripped = (content or "").strip()
+        if not stripped:
+            return []
+        fenced = re.fullmatch(r"```(?:json)?\s*\n(.*?)\n?```", stripped, re.DOTALL | re.IGNORECASE)
+        candidate = fenced.group(1).strip() if fenced else stripped
+        if not (candidate.startswith("{") and candidate.endswith("}")):
+            return []
+        try:
+            data = json.loads(candidate)
+        except Exception:
+            return []
+        if (
+            isinstance(data, dict)
+            and isinstance(data.get("name"), str)
+            and isinstance(data.get("arguments"), dict)
+            and self.registry.get(data["name"]) is not None
+        ):
+            return [{
+                "id": "tc_1",
+                "function": {"name": data["name"], "arguments": data["arguments"]},
+            }]
+        return []
 
     async def _execute_loop(
         self,
@@ -306,6 +430,97 @@ class RunManager:
                         {"phase": "model", "label": "Waiting for the model", "step": step + 1, "max_steps": max_steps},
                     )
 
+                    step_started = time.monotonic()
+                    first_token_at: float | None = None
+                    gen_started: float | None = None
+                    gen_ended: float | None = None
+                    last_phase = "Waiting for first token"
+                    provider_label = provider_name or settings.default_provider
+
+                    async def _record_failure(exc: Exception, *, is_run_timeout: bool) -> None:
+                        now_m = time.monotonic()
+                        is_provider_timeout = (not is_run_timeout) and isinstance(exc, httpx.TimeoutException)
+                        if is_run_timeout:
+                            failure_kind = "run_timeout"
+                            timeout_limit_ms: int | None = int(settings.run_timeout_seconds * 1000)
+                            timeout_setting: str | None = "run_timeout_seconds"
+                        elif is_provider_timeout:
+                            failure_kind = "provider_timeout"
+                            timeout_limit_ms = int(settings.provider_timeout_seconds * 1000)
+                            timeout_setting = "provider_timeout_seconds"
+                        else:
+                            failure_kind = "provider_error"
+                            timeout_limit_ms = None
+                            timeout_setting = None
+
+                        step_elapsed_ms = max(0, int((now_m - step_started) * 1000))
+                        first_token_wait_ms = max(
+                            0, int(((first_token_at if first_token_at is not None else now_m) - step_started) * 1000)
+                        )
+                        fail_reasoning_ms = (
+                            max(0, int((thinking_ended - thinking_started) * 1000))
+                            if thinking_started is not None and thinking_ended is not None
+                            else 0
+                        )
+                        fail_generation_ms = (
+                            max(0, int((gen_ended - gen_started) * 1000))
+                            if gen_started is not None and gen_ended is not None
+                            else 0
+                        )
+                        partial_thinking = "".join(accumulated_thinking)
+                        partial_content = "".join(accumulated_content)
+
+                        run = db.get(Run, run_id)
+                        run.status = "failed"
+                        run.completed_at = utc_now()
+                        elapsed_ms = _elapsed_ms_since(run.created_at)
+                        run.duration_ms = elapsed_ms
+                        run.prompt_tokens = prompt_tokens
+                        run.completion_tokens = completion_tokens
+                        db.add(run)
+
+                        if partial_thinking or partial_content:
+                            db.add(
+                                Message(
+                                    session_id=session_id,
+                                    role="assistant",
+                                    content=partial_content or "",
+                                    thinking=partial_thinking or None,
+                                )
+                            )
+                        db.commit()
+
+                        if is_run_timeout:
+                            detail = str(exc).strip() or f"Run exceeded its {settings.run_timeout_seconds}s time limit"
+                        else:
+                            detail = str(exc).strip() or f"{type(exc).__name__}: provider request failed or timed out"
+
+                        await self.event_mgr.emit(
+                            db,
+                            run_id,
+                            "run.failed",
+                            {
+                                "error": detail,
+                                "failure_kind": failure_kind,
+                                "provider": provider_label,
+                                "model": model_name,
+                                "step": step + 1,
+                                "max_steps": max_steps,
+                                "last_phase": last_phase,
+                                "elapsed_ms": elapsed_ms,
+                                "step_elapsed_ms": step_elapsed_ms,
+                                "timeout_limit_ms": timeout_limit_ms,
+                                "timeout_setting": timeout_setting,
+                                "first_token_wait_ms": first_token_wait_ms,
+                                "reasoning_ms": fail_reasoning_ms,
+                                "generation_ms": fail_generation_ms,
+                                "partial_thinking": partial_thinking,
+                                "partial_content": partial_content,
+                                "prompt_tokens": prompt_tokens,
+                                "completion_tokens": completion_tokens,
+                            },
+                        )
+
                     try:
                         async with asyncio.timeout(remaining):
                             async for chunk in active_provider.stream_chat(
@@ -318,6 +533,13 @@ class RunManager:
                                     break
 
                                 if chunk.delta_content:
+                                    now = time.monotonic()
+                                    if first_token_at is None:
+                                        first_token_at = now
+                                    if gen_started is None:
+                                        gen_started = now
+                                    gen_ended = now
+                                    last_phase = "Streaming response"
                                     accumulated_content.append(chunk.delta_content)
                                     await self.event_mgr.emit(
                                         db, run_id, "message.delta", {"content": chunk.delta_content}
@@ -325,9 +547,12 @@ class RunManager:
 
                                 if chunk.delta_thinking:
                                     now = time.monotonic()
+                                    if first_token_at is None:
+                                        first_token_at = now
                                     if thinking_started is None:
                                         thinking_started = now
                                     thinking_ended = now
+                                    last_phase = "Streaming reasoning"
                                     accumulated_thinking.append(chunk.delta_thinking)
                                     await self.event_mgr.emit(
                                         db, run_id, "thinking.delta", {"thinking": chunk.delta_thinking}
@@ -339,30 +564,21 @@ class RunManager:
                                     completion_tokens = max(completion_tokens, int(chunk.completion_tokens))
 
                                 if chunk.tool_calls:
+                                    now = time.monotonic()
+                                    if first_token_at is None:
+                                        first_token_at = now
+                                    if gen_started is None:
+                                        gen_started = now
+                                    gen_ended = now
+                                    last_phase = "Receiving tool calls"
                                     streamed_tool_calls.extend(chunk.tool_calls)
                     except TimeoutError as e:
-                        logger.warning(f"Run {run_id} timed out: {e}")
-                        run = db.get(Run, run_id)
-                        run.status = "failed"
-                        run.completed_at = utc_now()
-                        run.duration_ms = _elapsed_ms_since(run.created_at)
-                        db.add(run)
-                        db.commit()
-                        await self.event_mgr.emit(
-                            db, run_id, "run.failed",
-                            {"error": str(e) or "Run exceeded its time limit"},
-                        )
+                        logger.warning(f"Run {run_id} timed out ({provider_label}/{model_name}) [{type(e).__name__}]: {e}")
+                        await _record_failure(e, is_run_timeout=True)
                         return
                     except Exception as e:
-                        logger.error(f"Provider inference failed: {e}")
-                        run = db.get(Run, run_id)
-                        run.status = "failed"
-                        run.completed_at = utc_now()
-                        run.duration_ms = _elapsed_ms_since(run.created_at)
-                        db.add(run)
-                        db.commit()
-                        detail = str(e).strip() or f"{type(e).__name__}: provider request failed or timed out"
-                        await self.event_mgr.emit(db, run_id, "run.failed", {"error": detail})
+                        logger.error(f"Provider inference failed ({provider_label}/{model_name}) [{type(e).__name__}]: {e}")
+                        await _record_failure(e, is_run_timeout=False)
                         return
 
                     await self.event_mgr.emit(

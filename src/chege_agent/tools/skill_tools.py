@@ -63,9 +63,12 @@ def _parse_frontmatter(text: str, fallback_name: str) -> tuple[str, str]:
 
 
 def _scan_skills_dir(base_dir: Path, scope: str) -> list[SkillMeta]:
-    if not base_dir.exists() or not base_dir.is_dir():
+    try:
+        if not base_dir.exists() or not base_dir.is_dir():
+            return []
+        resolved_base = base_dir.resolve()
+    except OSError:
         return []
-    resolved_base = base_dir.resolve()
     found: list[SkillMeta] = []
 
     candidates: list[tuple[str, Path]] = []

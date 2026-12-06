@@ -17,6 +17,13 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY src/ ./src/
 ENV PYTHONPATH=/app/src
 
+ARG GIT_COMMIT=unknown
+ARG GIT_COMMIT_TIME=
+ARG BUILD_TIME=
+ENV CHEGE_GIT_COMMIT=${GIT_COMMIT} \
+    CHEGE_GIT_COMMIT_TIME=${GIT_COMMIT_TIME} \
+    CHEGE_BUILD_TIME=${BUILD_TIME}
+
 # Create unprivileged user (SEC-04, ENG-04)
 RUN useradd -u 10001 -m -s /bin/bash chege && \
     mkdir -p /app/data /app/workdir /app/logs && \

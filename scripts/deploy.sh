@@ -125,6 +125,13 @@ detect_compose() {
 
 compose() {
     detect_compose
+    if [ -z "${GIT_COMMIT:-}" ] && command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        export GIT_COMMIT="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
+        export GIT_COMMIT_TIME="$(git log -1 --format=%cI 2>/dev/null || true)"
+    fi
+    if [ -z "${BUILD_TIME:-}" ]; then
+        export BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    fi
     if [ "$DEV_MODE" = true ]; then
         "${COMPOSE_CMD[@]}" -f docker/compose.dev.yml "$@"
     elif [ "$ISOLATED" = true ] && [ "$WITH_POSTGRES" = true ]; then

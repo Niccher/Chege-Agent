@@ -133,5 +133,5 @@ class OllamaProvider(Provider):
                     completion_tokens=completion_tokens or 0,
                 )
         except Exception as e:
-            logger.error(f"Error in Ollama stream_chat: {e}")
+            logger.error(f"Error in Ollama stream_chat [{type(e).__name__}]: {e}")
             raise

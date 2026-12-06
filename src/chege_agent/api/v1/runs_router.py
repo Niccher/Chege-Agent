@@ -283,6 +283,36 @@ async def reply_to_run(
         raise HTTPException(status_code=409, detail=str(e))
 
 
+class ResumeTerminatedRunRequest(BaseModel):
+    provider: str | None = None
+    model: str | None = None
+    policy_mode: str | None = None
+    max_steps: int | None = Field(default=None, ge=1, le=200)
+
+
+@router.post("/{run_id}/resume", status_code=status.HTTP_202_ACCEPTED)
+async def resume_terminated_run(
+    run_id: str,
+    request: ResumeTerminatedRunRequest | None = None,
+    run_mgr: RunManager = Depends(get_run_manager),
+):
+    """Resume a cancelled, failed, or interrupted run as a new continuation run."""
+    body = request or ResumeTerminatedRunRequest()
+    try:
+        new_run_id = await run_mgr.resume_run(
+            run_id=run_id,
+            provider_name=body.provider,
+            model_name=body.model,
+            policy_mode=body.policy_mode,
+            max_steps=body.max_steps,
+        )
+        return {"run_id": new_run_id, "status": "running", "resumed_from": run_id}
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+
 @router.post("/{run_id}/revert", response_model=RevertRunResponse)
 def revert_run_checkpoint(
     run_id: str,

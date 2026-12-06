@@ -93,92 +93,98 @@ class OpenAICompatProvider(Provider):
         if self.max_tokens:
             payload["max_tokens"] = int(self.max_tokens)
 
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
-            async with client.stream(
-                "POST",
-                f"{self.base_url}/chat/completions",
-                headers=self._headers(),
-                json=payload,
-            ) as response:
-                if response.status_code != 200:
-                    err_body = await response.aread()
-                    err_text = scrub_secrets(err_body.decode("utf-8", errors="replace"))
-                    raise RuntimeError(f"OpenAI API error ({response.status_code}): {err_text}")
-
-                tool_calls_acc: dict[int, dict] = {}
-
-                async for line in response.aiter_lines():
-                    if not line or not line.startswith("data: "):
-                        continue
-                    data_str = line[6:].strip()
-                    if data_str == "[DONE]":
-                        break
-
-                    try:
-                        chunk_obj = json.loads(data_str)
-                        usage = chunk_obj.get("usage") or {}
-                        prompt_tokens = int(usage.get("prompt_tokens") or 0)
-                        completion_tokens = int(usage.get("completion_tokens") or 0)
-                        choices = chunk_obj.get("choices", [])
-                        if not choices:
-                            if prompt_tokens or completion_tokens:
-                                yield ChatChunk(
-                                    delta_content="",
-                                    prompt_tokens=prompt_tokens,
-                                    completion_tokens=completion_tokens,
-                                )
-                            continue
-                        choice = choices[0]
-                        delta = choice.get("delta", {})
-                        content_piece = delta.get("content", "")
-                        thinking_piece = delta.get("reasoning_content", "") or delta.get("thinking", "")
-                        delta_tool_calls = delta.get("tool_calls", [])
-                        finish_reason = choice.get("finish_reason")
-
-                        # Accumulate streaming tool call deltas by index
-                        if delta_tool_calls:
-                            for tc in delta_tool_calls:
-                                idx = tc.get("index", 0)
-                                if idx not in tool_calls_acc:
-                                    tool_calls_acc[idx] = {
-                                        "id": tc.get("id") or f"call_{idx}",
-                                        "type": "function",
-                                        "function": {
-                                            "name": tc.get("function", {}).get("name", ""),
-                                            "arguments": "",
-                                        },
-                                    }
-                                cur = tool_calls_acc[idx]
-                                if tc.get("id"):
-                                    cur["id"] = tc["id"]
-                                fn = tc.get("function", {})
-                                if fn.get("name"):
-                                    cur["function"]["name"] = fn["name"]
-                                if fn.get("arguments"):
-                                    cur["function"]["arguments"] += fn["arguments"]
-
-                        yielded_calls = []
-                        if finish_reason == "tool_calls" or (finish_reason and tool_calls_acc):
-                            yielded_calls = [tool_calls_acc[k] for k in sorted(tool_calls_acc.keys())]
-                            tool_calls_acc = {}
-
-                        yield ChatChunk(
-                            delta_content=content_piece or "",
-                            delta_thinking=thinking_piece or "",
-                            tool_calls=yielded_calls,
-                            finish_reason=finish_reason,
-                            prompt_tokens=prompt_tokens,
-                            completion_tokens=completion_tokens,
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                async with client.stream(
+                    "POST",
+                    f"{self.base_url}/chat/completions",
+                    headers=self._headers(),
+                    json=payload,
+                ) as response:
+                    if response.status_code != 200:
+                        err_body = await response.aread()
+                        err_text = scrub_secrets(err_body.decode("utf-8", errors="replace"))
+                        raise RuntimeError(
+                            f"Provider API error ({response.status_code}) from {self.base_url}: {err_text}"
                         )
-                    except Exception:
-                        continue
 
-                # If stream terminated with accumulated tool calls not yet yielded
-                if tool_calls_acc:
-                    remaining_calls = [tool_calls_acc[k] for k in sorted(tool_calls_acc.keys())]
-                    yield ChatChunk(
-                        delta_content="",
-                        tool_calls=remaining_calls,
-                        finish_reason="tool_calls",
-                    )
+                    tool_calls_acc: dict[int, dict] = {}
+
+                    async for line in response.aiter_lines():
+                        if not line or not line.startswith("data: "):
+                            continue
+                        data_str = line[6:].strip()
+                        if data_str == "[DONE]":
+                            break
+
+                        try:
+                            chunk_obj = json.loads(data_str)
+                            usage = chunk_obj.get("usage") or {}
+                            prompt_tokens = int(usage.get("prompt_tokens") or 0)
+                            completion_tokens = int(usage.get("completion_tokens") or 0)
+                            choices = chunk_obj.get("choices", [])
+                            if not choices:
+                                if prompt_tokens or completion_tokens:
+                                    yield ChatChunk(
+                                        delta_content="",
+                                        prompt_tokens=prompt_tokens,
+                                        completion_tokens=completion_tokens,
+                                    )
+                                continue
+                            choice = choices[0]
+                            delta = choice.get("delta", {})
+                            content_piece = delta.get("content", "")
+                            thinking_piece = delta.get("reasoning_content", "") or delta.get("thinking", "")
+                            delta_tool_calls = delta.get("tool_calls", [])
+                            finish_reason = choice.get("finish_reason")
+
+                            # Accumulate streaming tool call deltas by index
+                            if delta_tool_calls:
+                                for tc in delta_tool_calls:
+                                    idx = tc.get("index", 0)
+                                    if idx not in tool_calls_acc:
+                                        tool_calls_acc[idx] = {
+                                            "id": tc.get("id") or f"call_{idx}",
+                                            "type": "function",
+                                            "function": {
+                                                "name": tc.get("function", {}).get("name", ""),
+                                                "arguments": "",
+                                            },
+                                        }
+                                    cur = tool_calls_acc[idx]
+                                    if tc.get("id"):
+                                        cur["id"] = tc["id"]
+                                    fn = tc.get("function", {})
+                                    if fn.get("name"):
+                                        cur["function"]["name"] = fn["name"]
+                                    if fn.get("arguments"):
+                                        cur["function"]["arguments"] += fn["arguments"]
+
+                            yielded_calls = []
+                            if finish_reason == "tool_calls" or (finish_reason and tool_calls_acc):
+                                yielded_calls = [tool_calls_acc[k] for k in sorted(tool_calls_acc.keys())]
+                                tool_calls_acc = {}
+
+                            yield ChatChunk(
+                                delta_content=content_piece or "",
+                                delta_thinking=thinking_piece or "",
+                                tool_calls=yielded_calls,
+                                finish_reason=finish_reason,
+                                prompt_tokens=prompt_tokens,
+                                completion_tokens=completion_tokens,
+                            )
+                        except Exception:
+                            continue
+
+                    # If stream terminated with accumulated tool calls not yet yielded
+                    if tool_calls_acc:
+                        remaining_calls = [tool_calls_acc[k] for k in sorted(tool_calls_acc.keys())]
+                        yield ChatChunk(
+                            delta_content="",
+                            tool_calls=remaining_calls,
+                            finish_reason="tool_calls",
+                        )
+        except Exception as e:
+            logger.error(f"Error in OpenAI-compatible stream_chat ({self.base_url}) [{type(e).__name__}]: {e}")
+            raise
 

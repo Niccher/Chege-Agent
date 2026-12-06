@@ -2,14 +2,31 @@
 (function () {
   const state = {
     project: null, session: null, runId: null, es: null, lastSeq: 0,
+    running: false,
     providers: [], tools: [], pending: [], toolSeq: 0,
     messages: [], todos: [], settings: null, activity: [],
     reasoning: '', reasoningStarted: false, reasoningFinished: false,
-    reasoningSeq: 0, reasoningStartedAt: null, reasoningTimer: null
+    reasoningSeq: 0, reasoningStartedAt: null, reasoningTimer: null,
+    treeNodes: [], collapsedDirs: new Set(), activeFile: null,
+    inlineContent: '', inspectorFile: null, inspectorContent: '', inspectorWrap: false,
+    lastFailure: null, lastPrompt: ''
   };
   const RESUME_KEY = 'chege-run-resume';
   const $ = (id) => document.getElementById(id);
   const esc = (value) => Chege.escapeHtml(value);
+
+  function isNearBottom(el, threshold = 40) {
+    if (!el) return true;
+    return (el.scrollHeight - el.scrollTop - el.clientHeight) <= threshold;
+  }
+
+  function setRunning(active) {
+    state.running = !!active;
+    const sendBtn = $('send-btn');
+    const stopBtn = $('cancel-btn');
+    if (sendBtn) sendBtn.classList.toggle('d-none', state.running);
+    if (stopBtn) stopBtn.classList.toggle('d-none', !state.running);
+  }
 
   /* ------------------------------------------------------------------ */
   /* Status, chat and phase UI                                           */
@@ -28,11 +45,12 @@
     $('run-phase-label').textContent = label;
   }
 
-  function updateReasoningView() {
+  function updateReasoningView(forceScroll = false) {
     const view = $('reasoning-view');
     if (!view) return;
+    const shouldStick = forceScroll || isNearBottom(view);
     view.textContent = state.reasoning || 'No reasoning yet.';
-    view.scrollTop = view.scrollHeight;
+    if (shouldStick) view.scrollTop = view.scrollHeight;
   }
 
   function stopReasoningTimer() {
@@ -144,9 +162,14 @@
       state.reasoningStarted = true;
       addActivity('thinking.delta', 'Reasoning stream started');
     }
+    const chatScroll = $('chat-scroll');
+    const stickChat = isNearBottom(chatScroll, 64);
     const bubble = reasoningBubble();
-    bubble.querySelector('.reasoning-content').textContent += text;
-    bubble.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    const contentEl = bubble.querySelector('.reasoning-content');
+    const stickInner = isNearBottom(contentEl, 36);
+    contentEl.textContent += text;
+    if (stickInner) contentEl.scrollTop = contentEl.scrollHeight;
+    if (stickChat && chatScroll) chatScroll.scrollTop = chatScroll.scrollHeight;
     updateReasoningView();
     updateLiveReasoningDuration();
   }
@@ -426,34 +449,239 @@
   }
 
   /* ------------------------------------------------------------------ */
-  /* Tree-style file browser                                             */
+  /* IDE-style workspace tree & two-panel file inspector modal          */
   /* ------------------------------------------------------------------ */
-  function treeNode(node, isLast) {
-    const branch = isLast ? '└─' : '├─';
-    const isDir = node.type === 'directory';
-    const icon = isDir ? 'fa-folder' : node.type === 'symlink' ? 'fa-link' : 'fa-file-code';
-    let html = `<li class="tree-node"><span class="tree-branch">${branch}</span>`;
-    if (isDir) {
-      html += `<span class="tree-label tree-dir" data-path="${esc(node.path)}"><i class="fas ${icon}"></i> ${esc(node.name)}</span>`;
-      const kids = node.children || [];
-      if (kids.length) {
-        html += '<ul class="tree-children">' + kids.map((c, i) => treeNode(c, i === kids.length - 1)).join('') + '</ul>';
+  function formatBytes(bytes) {
+    if (bytes == null || Number.isNaN(Number(bytes))) return '—';
+    const n = Number(bytes);
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  function fileIconMeta(name, type) {
+    if (type === 'directory') return { icon: 'fa-folder', cls: 'ft-dir' };
+    if (type === 'symlink') return { icon: 'fa-link', cls: 'ft-link' };
+    const lower = (name || '').toLowerCase();
+    if (lower === 'dockerfile' || lower.endsWith('.dockerfile')) return { icon: 'fa-cubes', cls: 'ft-docker' };
+    if (lower === 'makefile' || lower === 'cmakelists.txt') return { icon: 'fa-gears', cls: 'ft-config' };
+    const ext = lower.includes('.') ? lower.slice(lower.lastIndexOf('.')) : '';
+    const map = {
+      '.c': { icon: 'fa-file-code', cls: 'ft-c' },
+      '.h': { icon: 'fa-file-code', cls: 'ft-c' },
+      '.cpp': { icon: 'fa-file-code', cls: 'ft-cpp' },
+      '.cc': { icon: 'fa-file-code', cls: 'ft-cpp' },
+      '.hpp': { icon: 'fa-file-code', cls: 'ft-cpp' },
+      '.py': { icon: 'fa-file-code', cls: 'ft-py' },
+      '.js': { icon: 'fa-file-code', cls: 'ft-js' },
+      '.mjs': { icon: 'fa-file-code', cls: 'ft-js' },
+      '.jsx': { icon: 'fa-file-code', cls: 'ft-js' },
+      '.ts': { icon: 'fa-file-code', cls: 'ft-ts' },
+      '.tsx': { icon: 'fa-file-code', cls: 'ft-ts' },
+      '.php': { icon: 'fa-file-code', cls: 'ft-php' },
+      '.html': { icon: 'fa-file-code', cls: 'ft-html' },
+      '.htm': { icon: 'fa-file-code', cls: 'ft-html' },
+      '.css': { icon: 'fa-file-code', cls: 'ft-css' },
+      '.scss': { icon: 'fa-file-code', cls: 'ft-css' },
+      '.json': { icon: 'fa-file-lines', cls: 'ft-json' },
+      '.yaml': { icon: 'fa-file-lines', cls: 'ft-config' },
+      '.yml': { icon: 'fa-file-lines', cls: 'ft-config' },
+      '.toml': { icon: 'fa-file-lines', cls: 'ft-config' },
+      '.md': { icon: 'fa-file-lines', cls: 'ft-md' },
+      '.sh': { icon: 'fa-terminal', cls: 'ft-sh' },
+      '.bash': { icon: 'fa-terminal', cls: 'ft-sh' },
+      '.sql': { icon: 'fa-database', cls: 'ft-sql' },
+      '.png': { icon: 'fa-file-image', cls: 'ft-media' },
+      '.jpg': { icon: 'fa-file-image', cls: 'ft-media' },
+      '.jpeg': { icon: 'fa-file-image', cls: 'ft-media' },
+      '.gif': { icon: 'fa-file-image', cls: 'ft-media' },
+      '.webp': { icon: 'fa-file-image', cls: 'ft-media' },
+      '.svg': { icon: 'fa-file-image', cls: 'ft-media' },
+      '.pdf': { icon: 'fa-file-pdf', cls: 'ft-media' },
+      '.zip': { icon: 'fa-file-zipper', cls: 'ft-media' },
+    };
+    return map[ext] || { icon: 'fa-file-lines', cls: 'ft-plain' };
+  }
+
+  function countTreeNodes(nodes) {
+    let files = 0, dirs = 0;
+    (nodes || []).forEach((n) => {
+      if (n.type === 'directory') {
+        dirs += 1;
+        const sub = countTreeNodes(n.children || []);
+        files += sub.files;
+        dirs += sub.dirs;
+      } else {
+        files += 1;
       }
-    } else {
-      html += `<span class="tree-label tree-file" data-path="${esc(node.path)}" data-type="${esc(node.type)}"><i class="fas ${icon}"></i> ${esc(node.name)}</span>`;
+    });
+    return { files, dirs };
+  }
+
+  function collectDirPaths(nodes, out = []) {
+    (nodes || []).forEach((n) => {
+      if (n.type === 'directory') {
+        out.push(n.path);
+        collectDirPaths(n.children || [], out);
+      }
+    });
+    return out;
+  }
+
+  function filterTreeNodes(nodes, query) {
+    const q = (query || '').trim().toLowerCase();
+    if (!q) return nodes || [];
+    const res = [];
+    (nodes || []).forEach((n) => {
+      const nameMatch = (n.name || '').toLowerCase().includes(q) || (n.path || '').toLowerCase().includes(q);
+      if (n.type === 'directory') {
+        const filteredKids = filterTreeNodes(n.children || [], q);
+        if (nameMatch || filteredKids.length) {
+          res.push({ ...n, children: nameMatch ? (n.children || []) : filteredKids });
+        }
+      } else if (nameMatch) {
+        res.push(n);
+      }
+    });
+    return res;
+  }
+
+  function buildTreeNodeHtml(node, opts) {
+    const isDir = node.type === 'directory';
+    const kids = node.children || [];
+    const collapsed = isDir && !opts.forceExpand && state.collapsedDirs.has(node.path);
+    const activePath = opts.activePath || null;
+    if (isDir) {
+      const caret = collapsed ? 'fa-chevron-right' : 'fa-chevron-down';
+      const folderIcon = collapsed ? 'fa-folder' : 'fa-folder-open';
+      const countBadge = collapsed && kids.length ? `<span class="tree-count">${kids.length}</span>` : '';
+      let html = `<li class="tree-node${collapsed ? ' is-collapsed' : ''}">`;
+      html += `<div class="tree-row tree-dir" data-path="${esc(node.path)}" role="button" tabindex="0">`;
+      html += `<i class="fas ${caret} tree-chevron"></i><i class="fas ${folderIcon} tree-icon ft-dir"></i>`;
+      html += `<span class="tree-name">${esc(node.name)}</span>${countBadge}</div>`;
+      if (kids.length && !collapsed) {
+        html += '<ul class="tree-children">' + kids.map((c) => buildTreeNodeHtml(c, opts)).join('') + '</ul>';
+      }
+      html += '</li>';
+      return html;
     }
-    html += '</li>';
-    return html;
+    const meta = fileIconMeta(node.name, node.type);
+    const isActive = activePath && activePath === node.path;
+    const eyeBtn = opts.showEye
+      ? `<button type="button" class="tree-eye-btn" data-path="${esc(node.path)}" title="Inspect in two-panel modal"><i class="fas fa-eye"></i></button>`
+      : '';
+    return `<li class="tree-node"><div class="tree-row tree-file${isActive ? ' active' : ''}" data-path="${esc(node.path)}" data-type="${esc(node.type)}" role="button" tabindex="0">`
+      + `<span class="tree-chevron-spacer"></span><i class="fas ${meta.icon} tree-icon ${meta.cls}"></i>`
+      + `<span class="tree-name" title="${esc(node.path)}">${esc(node.name)}</span>${eyeBtn}</div></li>`;
+  }
+
+  function renderTreeInto(container, nodes, opts) {
+    if (!container) return;
+    const query = (opts.filter || '').trim();
+    const visible = filterTreeNodes(nodes, query);
+    if (!nodes || !nodes.length) {
+      container.innerHTML = `<div class="file-tree-empty">
+        <i class="fas fa-folder-open"></i>
+        <div class="fw-semibold">Workspace is empty</div>
+        <div class="small text-muted">Ask the agent to create or scaffold files here.</div>
+      </div>`;
+      return;
+    }
+    if (!visible.length) {
+      container.innerHTML = `<div class="file-tree-empty"><i class="fas fa-magnifying-glass"></i><div class="small text-muted">No files match "${esc(query)}"</div></div>`;
+      return;
+    }
+    const renderOpts = { ...opts, forceExpand: !!query };
+    container.innerHTML = `<div class="tree-root"><i class="fas fa-folder-tree me-1"></i>${esc(state.project)}/</div>`
+      + `<ul class="tree-root-list">${visible.map((n) => buildTreeNodeHtml(n, renderOpts)).join('')}</ul>`;
+
+    container.querySelectorAll('.tree-dir').forEach((row) => {
+      const toggle = () => {
+        const p = row.dataset.path;
+        if (state.collapsedDirs.has(p)) state.collapsedDirs.delete(p);
+        else state.collapsedDirs.add(p);
+        renderSidebarTree();
+        renderInspectorTree();
+      };
+      row.addEventListener('click', toggle);
+      row.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
+    });
+
+    container.querySelectorAll('.tree-file').forEach((row) => {
+      const p = row.dataset.path;
+      row.addEventListener('click', (e) => {
+        if (e.target.closest('.tree-eye-btn')) return;
+        opts.onSelectFile(p);
+      });
+      row.addEventListener('dblclick', (e) => {
+        if (e.target.closest('.tree-eye-btn')) return;
+        if (opts.onInspectFile) opts.onInspectFile(p);
+      });
+      row.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); opts.onSelectFile(p); }
+      });
+    });
+
+    container.querySelectorAll('.tree-eye-btn').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (opts.onInspectFile) opts.onInspectFile(btn.dataset.path);
+      });
+    });
+  }
+
+  function renderSidebarTree() {
+    const filter = $('file-tree-filter')?.value || '';
+    renderTreeInto($('file-tree'), state.treeNodes, {
+      filter,
+      activePath: state.activeFile,
+      showEye: true,
+      onSelectFile: (p) => loadFile(p),
+      onInspectFile: (p) => openFileInspector(p),
+    });
+    const emptyHint = $('inline-preview-empty');
+    if (emptyHint) {
+      emptyHint.classList.toggle('d-none', !state.treeNodes.length || !!state.activeFile);
+    }
+  }
+
+  function renderInspectorTree() {
+    const treeEl = $('inspector-tree');
+    if (!treeEl) return;
+    const filter = $('inspector-tree-filter')?.value || '';
+    renderTreeInto(treeEl, state.treeNodes, {
+      filter,
+      activePath: state.inspectorFile,
+      showEye: false,
+      onSelectFile: (p) => loadInspectorFile(p),
+    });
+  }
+
+  function closeInlinePreview() {
+    state.activeFile = null;
+    state.inlineContent = '';
+    $('inline-preview-card')?.classList.add('d-none');
+    if ($('code-view')) $('code-view').textContent = '';
+    renderSidebarTree();
   }
 
   async function loadFiles() {
     if (!state.project) return;
     try {
       const data = await Chege.api(`/files/tree?project_slug=${encodeURIComponent(state.project)}&max_depth=12&max_nodes=1000`);
-      const nodes = data.nodes || [];
-      $('file-tree').innerHTML = nodes.length
-        ? `<div class="tree-root">${esc(state.project)}/</div><ul class="tree-root-list">${nodes.map((n, i) => treeNode(n, i === nodes.length - 1)).join('')}</ul>`
-        : '<span class="text-muted small">Workspace is empty</span>';
+      state.treeNodes = data.nodes || [];
+      const counts = countTreeNodes(state.treeNodes);
+      const badge = $('file-tree-summary');
+      if (badge) {
+        if (counts.files || counts.dirs) {
+          badge.textContent = `${counts.files} file${counts.files === 1 ? '' : 's'}` + (counts.dirs ? ` · ${counts.dirs} dir${counts.dirs === 1 ? '' : 's'}` : '');
+          badge.classList.remove('d-none');
+        } else {
+          badge.classList.add('d-none');
+        }
+      }
+      renderSidebarTree();
+      renderInspectorTree();
       const trunc = $('tree-truncated');
       if (data.truncated) {
         trunc.classList.remove('d-none');
@@ -461,9 +689,6 @@
       } else {
         trunc.classList.add('d-none');
       }
-      $('file-tree').querySelectorAll('.tree-file').forEach((item) => {
-        item.addEventListener('click', () => loadFile(item.dataset.path));
-      });
     } catch (e) {
       $('file-tree').innerHTML = '<span class="small text-danger">Could not load tree: ' + esc(e.message) + '</span>';
     }
@@ -472,10 +697,137 @@
   async function loadFile(path) {
     try {
       const data = await Chege.api(`/files/content?project_slug=${encodeURIComponent(state.project)}&filepath=${encodeURIComponent(path)}`);
-      $('code-view').textContent = data.content || '';
+      state.activeFile = path;
+      state.inlineContent = data.content || '';
+      $('inline-preview-empty')?.classList.add('d-none');
+      $('inline-preview-card')?.classList.remove('d-none');
       $('code-path').textContent = path;
-      Chege.highlight($('code-view'));
+      const metaEl = $('code-meta');
+      if (metaEl) {
+        const lang = (data.language || data.kind || 'text').toUpperCase();
+        const extra = data.kind === 'text' && data.line_count != null ? `${lang} · ${data.line_count}L` : `${lang} · ${formatBytes(data.size_bytes)}`;
+        metaEl.textContent = extra;
+      }
+      const preEl = $('code-pre');
+      const binNote = $('inline-binary-note');
+      if (data.kind === 'text') {
+        preEl?.classList.remove('d-none');
+        binNote?.classList.add('d-none');
+        const codeEl = $('code-view');
+        codeEl.className = data.language && data.language !== 'plaintext' ? `language-${data.language}` : '';
+        codeEl.textContent = data.content || '';
+        Chege.highlight(codeEl);
+      } else {
+        preEl?.classList.add('d-none');
+        if (binNote) {
+          binNote.classList.remove('d-none');
+          binNote.innerHTML = `<i class="fas fa-box-archive me-1"></i> ${data.kind === 'too_large' ? 'File exceeds 5 MB inline limit' : 'Binary / Blob file'} (${esc(data.mime_type || 'application/octet-stream')}, ${esc(formatBytes(data.size_bytes))}).`;
+        }
+      }
+      renderSidebarTree();
     } catch (e) { Chege.alertBox(e.message, 'danger'); }
+  }
+
+  function renderCodeWithLineNumbers(container, content, language) {
+    if (!container) return;
+    let highlightedHtml = '';
+    if (window.hljs) {
+      try {
+        if (language && language !== 'plaintext' && window.hljs.getLanguage(language)) {
+          highlightedHtml = window.hljs.highlight(content, { language, ignoreIllegals: true }).value;
+        } else {
+          highlightedHtml = window.hljs.highlightAuto(content).value;
+        }
+      } catch (_) {
+        highlightedHtml = esc(content);
+      }
+    } else {
+      highlightedHtml = esc(content);
+    }
+    const rawLines = content.split('\n');
+    const hlLines = highlightedHtml.split('\n');
+    const count = Math.max(rawLines.length, hlLines.length);
+    const rows = [];
+    for (let i = 0; i < count; i += 1) {
+      const lineHtml = hlLines[i] !== undefined ? hlLines[i] : '';
+      rows.push(`<div class="code-line"><span class="code-ln">${i + 1}</span><span class="code-txt">${lineHtml || ' '}</span></div>`);
+    }
+    container.innerHTML = rows.join('');
+    container.classList.toggle('is-wrapped', !!state.inspectorWrap);
+  }
+
+  async function loadInspectorFile(path) {
+    if (!state.project || !path) return;
+    try {
+      const data = await Chege.api(`/files/content?project_slug=${encodeURIComponent(state.project)}&filepath=${encodeURIComponent(path)}`);
+      state.inspectorFile = path;
+      state.inspectorContent = data.content || '';
+      $('inspector-empty')?.classList.add('d-none');
+      $('inspector-viewer')?.classList.remove('d-none');
+      $('inspector-filepath').textContent = path;
+
+      const kindLabel = data.kind === 'text' ? 'Text' : data.kind === 'too_large' ? 'Large File (>5 MB)' : 'Binary / Blob';
+      const langLabel = (data.language || 'plaintext').toUpperCase();
+      const chips = [
+        `<span class="inspector-chip chip-kind"><i class="fas ${data.kind === 'text' ? 'fa-align-left' : 'fa-box-archive'}"></i> ${esc(kindLabel)}</span>`,
+        `<span class="inspector-chip chip-lang"><i class="fas fa-code"></i> ${esc(langLabel)}</span>`,
+        `<span class="inspector-chip"><i class="fas fa-weight-hanging"></i> ${esc(formatBytes(data.size_bytes))}</span>`,
+      ];
+      if (data.kind === 'text' && data.line_count != null) {
+        chips.push(`<span class="inspector-chip"><i class="fas fa-list-ol"></i> ${data.line_count} line${data.line_count === 1 ? '' : 's'}</span>`);
+      }
+      if (data.mime_type) {
+        chips.push(`<span class="inspector-chip" title="MIME type"><i class="fas fa-tag"></i> ${esc(data.mime_type)}</span>`);
+      }
+      if (data.modified_at) {
+        const d = parseDate(data.modified_at);
+        if (d) chips.push(`<span class="inspector-chip" title="Last modified"><i class="far fa-clock"></i> ${esc(d.toLocaleString())}</span>`);
+      }
+      $('inspector-chips').innerHTML = chips.join('');
+
+      const codeWrap = $('inspector-code-wrap');
+      const binWrap = $('inspector-binary-wrap');
+      const copyBtn = $('inspector-copy-btn');
+      const wrapBtn = $('inspector-wrap-btn');
+      if (data.kind === 'text') {
+        codeWrap?.classList.remove('d-none');
+        binWrap?.classList.add('d-none');
+        if (copyBtn) copyBtn.disabled = false;
+        if (wrapBtn) wrapBtn.disabled = false;
+        renderCodeWithLineNumbers($('inspector-code-lines'), data.content || '', data.language || 'plaintext');
+      } else {
+        codeWrap?.classList.add('d-none');
+        if (copyBtn) copyBtn.disabled = true;
+        if (wrapBtn) wrapBtn.disabled = true;
+        if (binWrap) {
+          binWrap.classList.remove('d-none');
+          binWrap.innerHTML = `<div class="binary-info-card">
+            <i class="fas ${data.kind === 'too_large' ? 'fa-file-circle-exclamation' : 'fa-box-archive'} fa-2x mb-2 text-warning"></i>
+            <div class="fw-bold mb-1">${esc(kindLabel)}</div>
+            <div class="small text-muted mb-2">${esc(path)}</div>
+            <div class="small">MIME: <code>${esc(data.mime_type || 'application/octet-stream')}</code> · Size: <strong>${esc(formatBytes(data.size_bytes))}</strong></div>
+          </div>`;
+        }
+      }
+      renderInspectorTree();
+    } catch (e) { Chege.alertBox(e.message, 'danger'); }
+  }
+
+  function openFileInspector(path) {
+    const badge = $('inspector-project-badge');
+    if (badge) badge.textContent = state.project || '';
+    renderInspectorTree();
+    const modalEl = $('file-inspector-modal');
+    if (modalEl && window.bootstrap) {
+      bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    }
+    const target = path || state.activeFile;
+    if (target) {
+      loadInspectorFile(target);
+    } else {
+      $('inspector-empty')?.classList.remove('d-none');
+      $('inspector-viewer')?.classList.add('d-none');
+    }
   }
 
   async function loadDiff() {
@@ -496,18 +848,42 @@
     if (!state.pending.length) { zone.classList.add('d-none'); return; }
     zone.classList.remove('d-none');
     state.pending.forEach((item) => {
+      const toolName = item.tool_name || item.tool || 'tool';
       const card = document.createElement('div');
       card.className = 'approval-card';
       card.dataset.id = item.id;
+      const argText = JSON.stringify(item.arguments || {}, null, 2);
+      const lineCount = Math.min(12, Math.max(4, argText.split('\n').length + 1));
       card.innerHTML = `
-        <div class="font-weight-bold mb-1"><i class="fas fa-triangle-exclamation"></i>
-          Approval required: ${esc(item.tool_name || item.tool || 'tool')}</div>
+        <div class="approval-card-header">
+          <span class="approval-title"><i class="fas fa-shield-halved me-1"></i>Approval required: <code>${esc(toolName)}</code></span>
+          <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle">Action confirmation</span>
+        </div>
         <div class="small text-muted mb-2">Reason: ${esc(item.reason || 'high-risk action')}</div>
-        <textarea class="form-control mb-2" spellcheck="false">${esc(JSON.stringify(item.arguments || {}, null, 2))}</textarea>
-        <button class="btn btn-sm btn-success approve">Approve</button>
-        <button class="btn btn-sm btn-outline-danger reject">Reject</button>`;
+        <textarea class="form-control approval-args-input mb-2" rows="${lineCount}" spellcheck="false">${esc(argText)}</textarea>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          <button type="button" class="btn btn-sm btn-success approve"><i class="fas fa-check me-1"></i>Approve once</button>
+          ${state.project ? `<button type="button" class="btn btn-sm btn-primary always-allow" title="Always allow ${esc(toolName)} in this project without asking again"><i class="fas fa-unlock-keyhole me-1"></i>Always allow (this project)</button>` : ''}
+          <button type="button" class="btn btn-sm btn-outline-danger reject"><i class="fas fa-xmark me-1"></i>Reject</button>
+        </div>`;
       card.querySelector('.approve').addEventListener('click', () => submitDecision(card, 'approve'));
       card.querySelector('.reject').addEventListener('click', () => submitDecision(card, 'reject'));
+      card.querySelector('.always-allow')?.addEventListener('click', async () => {
+        if (!state.project) return;
+        card.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+        try {
+          await Chege.api(`/projects/${encodeURIComponent(state.project)}/policies/${encodeURIComponent(toolName)}`, {
+            method: 'PUT',
+            body: { action: 'allow' },
+          });
+          Chege.alertBox(`Always allowed "${toolName}" for project "${state.project}".`, 'success');
+          loadTools();
+          await submitDecision(card, 'approve');
+        } catch (e) {
+          card.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+          Chege.alertBox('Could not save Always allow policy: ' + e.message, 'danger');
+        }
+      });
       zone.appendChild(card);
     });
   }
@@ -609,11 +985,169 @@
 
   function closeStream() {
     if (state.es) { state.es.close(); state.es = null; }
+    setRunning(false);
+  }
+
+  function renderResumeBanner(latestRun) {
+    const zone = $('resume-zone');
+    if (!zone) return;
+    if (
+      !latestRun ||
+      state.running ||
+      !['cancelled', 'failed', 'interrupted'].includes(latestRun.status)
+    ) {
+      zone.innerHTML = '';
+      zone.classList.add('d-none');
+      return;
+    }
+    const labelMap = {
+      cancelled: 'Previous run was cancelled',
+      failed: 'Previous run failed or timed out',
+      interrupted: 'Previous run was interrupted by a restart',
+    };
+    const label = labelMap[latestRun.status] || 'Previous run stopped early';
+    zone.classList.remove('d-none');
+    zone.innerHTML = `<div class="resume-banner">
+      <div class="d-flex align-items-center gap-2 min-w-0">
+        <i class="fas fa-circle-play text-primary"></i>
+        <span class="small"><strong>${esc(label)}</strong>${latestRun.model ? ` (${esc(latestRun.model)})` : ''}. Resume with the selected provider &amp; model?</span>
+      </div>
+      <div class="d-flex align-items-center gap-1 flex-shrink-0">
+        <button type="button" class="btn btn-xs btn-primary resume-run-btn"><i class="fas fa-play me-1"></i>Resume</button>
+        <button type="button" class="btn btn-xs btn-outline-secondary resume-dismiss-btn" title="Dismiss"><i class="fas fa-xmark"></i></button>
+      </div>
+    </div>`;
+    zone.querySelector('.resume-run-btn')?.addEventListener('click', () => resumeRun(latestRun.id));
+    zone.querySelector('.resume-dismiss-btn')?.addEventListener('click', () => {
+      zone.innerHTML = '';
+      zone.classList.add('d-none');
+    });
+  }
+
+  async function resumeRun(runId) {
+    if (!runId) return;
+    if (state.es) { Chege.alertBox('A run is already active.', 'warning'); return; }
+    state.lastFailure = null;
+    renderResumeBanner(null);
+    $('chat-scroll')?.querySelectorAll('.failure-card').forEach((n) => n.remove());
+    resetReasoning();
+    setRunning(true);
+    setStatus('Resuming run…', 'warn');
+    setPhase('Resuming previous run…', true);
+    try {
+      const data = await Chege.api(`/runs/${encodeURIComponent(runId)}/resume`, {
+        method: 'POST',
+        body: {
+          provider: $('provider-select')?.value || null,
+          model: $('model-select')?.value || null,
+          policy_mode: $('policy-select')?.value || null,
+        },
+      });
+      state.runId = data.run_id;
+      state.lastSeq = 0;
+      saveResume();
+      clearActivity();
+      openStream(0);
+    } catch (e) {
+      setRunning(false);
+      setStatus('Resume failed', 'bad');
+      setPhase('', false);
+      Chege.alertBox('Could not resume run: ' + e.message, 'danger');
+    }
+  }
+
+  function renderFailureCard(d) {
+    if (!d) return;
+    const scroll = $('chat-scroll');
+    if (!scroll) return;
+    scroll.querySelectorAll('.failure-card').forEach((n) => n.remove());
+
+    const kind = d.failure_kind || 'provider_error';
+    const isTimeout = kind === 'provider_timeout' || kind === 'run_timeout';
+    const badgeText = kind === 'provider_timeout'
+      ? 'Provider Timeout'
+      : kind === 'run_timeout'
+        ? 'Run Timeout'
+        : 'Provider Error';
+    const badgeCls = isTimeout ? 'bg-warning-subtle text-warning-emphasis border border-warning' : 'bg-danger-subtle text-danger-emphasis border border-danger';
+
+    const elapsedMs = Number(d.elapsed_ms || d.step_elapsed_ms || 0);
+    const limitMs = d.timeout_limit_ms != null ? Number(d.timeout_limit_ms) : null;
+    const waitMs = Number(d.first_token_wait_ms || 0);
+    const reasonMs = Number(d.reasoning_ms || 0);
+    const genMs = Number(d.generation_ms || 0);
+    const fmt = (ms) => (ms > 0 ? formatDuration(ms) : '0.0 s');
+
+    let timeoutBarHtml = '';
+    if (limitMs && limitMs > 0) {
+      const pct = Math.min(100, Math.round((elapsedMs / limitMs) * 100));
+      const settingName = d.timeout_setting || (kind === 'run_timeout' ? 'run_timeout_seconds' : 'provider_timeout_seconds');
+      timeoutBarHtml = `<div class="failure-metric-block">
+        <div class="d-flex justify-content-between small mb-1">
+          <span class="fw-semibold">Time used vs. timeout limit</span>
+          <span><strong>${esc(fmt(elapsedMs))}</strong> / ${esc(fmt(limitMs))} (${pct}% of <code>${esc(settingName)}</code>)</span>
+        </div>
+        <div class="progress failure-progress">
+          <div class="progress-bar ${pct >= 95 ? 'bg-danger' : 'bg-warning'}" style="width:${pct}%"></div>
+        </div>
+      </div>`;
+    }
+
+    const totalParts = Math.max(1, waitMs + reasonMs + genMs);
+    const waitPct = Math.round((waitMs / totalParts) * 100);
+    const reasonPct = Math.round((reasonMs / totalParts) * 100);
+    const genPct = Math.max(0, 100 - waitPct - reasonPct);
+    const breakdownHtml = `<div class="failure-metric-block">
+      <div class="d-flex justify-content-between small mb-1">
+        <span class="fw-semibold">Time breakdown</span>
+        <span class="text-muted">Total: <strong>${esc(fmt(elapsedMs))}</strong></span>
+      </div>
+      <div class="timing-breakdown-bar" title="First-token wait · Reasoning · Output/Tools">
+        ${waitMs > 0 ? `<div class="tb-seg tb-wait" style="width:${waitPct}%"></div>` : ''}
+        ${reasonMs > 0 ? `<div class="tb-seg tb-reason" style="width:${reasonPct}%"></div>` : ''}
+        ${genMs > 0 ? `<div class="tb-seg tb-gen" style="width:${genPct}%"></div>` : ''}
+      </div>
+      <div class="timing-legend">
+        <span><i class="tb-dot tb-wait"></i>First-token wait: <strong>${esc(fmt(waitMs))}</strong></span>
+        <span><i class="tb-dot tb-reason"></i>Reasoning: <strong>${esc(fmt(reasonMs))}</strong></span>
+        <span><i class="tb-dot tb-gen"></i>Output / Tools: <strong>${esc(fmt(genMs))}</strong></span>
+      </div>
+    </div>`;
+
+    const metaBits = [];
+    if (d.provider || d.model) metaBits.push(`${d.provider || 'provider'}${d.model ? ' / ' + d.model : ''}`);
+    if (d.step && d.max_steps) metaBits.push(`Step ${d.step} of ${d.max_steps}`);
+    if (d.last_phase) metaBits.push(d.last_phase);
+
+    const card = document.createElement('div');
+    card.className = 'chat-bubble failure-card';
+    card.innerHTML = `<div class="failure-card-header">
+        <span class="badge ${badgeCls}"><i class="fas ${isTimeout ? 'fa-hourglass-end' : 'fa-triangle-exclamation'} me-1"></i>${esc(badgeText)}</span>
+        <span class="small text-muted">${esc(metaBits.join(' · '))}</span>
+      </div>
+      <div class="failure-card-error">${esc(d.error || 'Run failed')}</div>
+      ${timeoutBarHtml}
+      ${breakdownHtml}
+      <div class="failure-card-actions">
+        ${d.runId ? '<button type="button" class="btn btn-xs btn-success failure-resume-btn"><i class="fas fa-play me-1"></i>Resume</button>' : ''}
+        ${state.lastPrompt ? '<button type="button" class="btn btn-xs btn-primary failure-retry-btn"><i class="fas fa-rotate-right me-1"></i>Retry</button>' : ''}
+        <a href="/settings" class="btn btn-xs btn-outline-secondary"><i class="fas fa-sliders me-1"></i>Adjust timeout in Settings</a>
+      </div>`;
+
+    card.querySelector('.failure-resume-btn')?.addEventListener('click', () => resumeRun(d.runId));
+    card.querySelector('.failure-retry-btn')?.addEventListener('click', () => {
+      if (!state.lastPrompt) return;
+      $('prompt-input').value = state.lastPrompt;
+      sendPrompt();
+    });
+    scroll.appendChild(card);
+    scroll.scrollTop = scroll.scrollHeight;
   }
 
   function openStream(after) {
     if (!state.runId) return;
     closeStream();
+    setRunning(true);
     const es = new EventSource(`${Chege.API}/runs/${state.runId}/events?after=${after || 0}`);
     state.es = es;
     const handlers = {
@@ -625,12 +1159,14 @@
       },
       'message.delta': (d) => {
         if (state.reasoningStartedAt) finishReasoning();
+        const chatScroll = $('chat-scroll');
+        const stick = isNearBottom(chatScroll, 64);
         const bubble = liveBubble();
         const body = bubble.querySelector('.message-body');
         body.dataset.raw = (body.dataset.raw || '') + (d.content || '');
         body.innerHTML = Chege.markdown(body.dataset.raw);
         bubble.querySelectorAll('.typing-dot').forEach((n) => n.remove());
-        bubble.scrollIntoView({ behavior: 'smooth', block: 'end' });
+        if (stick && chatScroll) chatScroll.scrollTop = chatScroll.scrollHeight;
       },
       'thinking.delta': (d) => appendReasoning(d.thinking || ''),
       'tool.started': (d) => {
@@ -651,9 +1187,13 @@
         addActivity('run.phase', msg);
       },
       'todo.updated': (d) => { renderTodos(d.todos || []); addActivity('todo.updated', `${(d.todos || []).length} task(s)`, (d.todos || []).map((t) => `${t.status}: ${t.title}`).join('\n')); loadContext(); },
-      'run.completed': () => finishRun('Completed', 'ok'),
-      'run.failed': (d) => { finishRun('Failed', 'bad'); addActivity('run.failed', d.error || 'Run failed'); Chege.alertBox(d.error || 'Run failed', 'danger'); },
-      'run.cancelled': () => finishRun('Cancelled', 'warn')
+      'run.completed': () => { state.lastFailure = null; finishRun('Completed', 'ok'); },
+      'run.failed': (d) => {
+        state.lastFailure = { ...d, sessionId: state.session, runId: state.runId };
+        addActivity('run.failed', d.error || 'Run failed');
+        finishRun('Failed', 'bad');
+      },
+      'run.cancelled': () => { state.lastFailure = null; finishRun('Cancelled', 'warn'); }
     };
     Object.keys(handlers).forEach((type) => {
       es.addEventListener(type, (event) => {
@@ -745,6 +1285,11 @@
 
   async function selectProject(slug) {
     state.project = slug;
+    state.activeFile = null;
+    state.inspectorFile = null;
+    state.collapsedDirs = new Set();
+    state.lastFailure = null;
+    $('inline-preview-card')?.classList.add('d-none');
     try {
       const data = await Chege.api(`/sessions/by-project/${encodeURIComponent(slug)}`);
       state.sessions = data.sessions || [];
@@ -769,6 +1314,10 @@
       if (!state.messages.length) {
         scroll.innerHTML = '<div class="empty-state"><i class="fas fa-comments fa-3x mb-3"></i><p>Send a prompt to start the agent.</p></div>';
       }
+      if (state.lastFailure && state.lastFailure.sessionId === id) {
+        renderFailureCard(state.lastFailure);
+      }
+      renderResumeBanner(data.latest_run || null);
       renderTodos(data.todos || []);
       loadContext();
     } catch (e) { Chege.alertBox(e.message, 'danger'); }
@@ -864,9 +1413,13 @@
     const prompt = input.value.trim();
     if (!prompt) return;
     input.value = '';
+    state.lastPrompt = prompt;
+    state.lastFailure = null;
     $('chat-scroll').querySelector('.empty-state')?.remove();
+    $('chat-scroll').querySelectorAll('.failure-card').forEach((n) => n.remove());
     resetReasoning();
     pushMessage('user', prompt, null, { created_at: new Date().toISOString() });
+    setRunning(true);
     setStatus('Starting run…', 'warn');
     setPhase('Starting run…', true);
     try {
@@ -885,7 +1438,7 @@
       saveResume();
       clearActivity();
       openStream(0);
-    } catch (e) { Chege.alertBox(e.message, 'danger'); setStatus('Failed to start', 'bad'); setPhase('', false); }
+    } catch (e) { setRunning(false); Chege.alertBox(e.message, 'danger'); setStatus('Failed to start', 'bad'); setPhase('', false); }
   }
 
   async function loadProviders() {
@@ -1143,6 +1696,51 @@
     $('delete-thread-btn').addEventListener('click', deleteThread);
     $('delete-project-btn').addEventListener('click', deleteProject);
     $('refresh-files').addEventListener('click', () => { loadFiles(); loadDiff(); });
+    $('file-tree-filter')?.addEventListener('input', () => renderSidebarTree());
+    $('tree-expand-all')?.addEventListener('click', () => {
+      state.collapsedDirs.clear();
+      renderSidebarTree();
+      renderInspectorTree();
+    });
+    $('tree-collapse-all')?.addEventListener('click', () => {
+      state.collapsedDirs = new Set(collectDirPaths(state.treeNodes));
+      renderSidebarTree();
+      renderInspectorTree();
+    });
+    $('open-inspector-btn')?.addEventListener('click', () => openFileInspector(state.activeFile));
+    $('inline-expand-btn')?.addEventListener('click', () => openFileInspector(state.activeFile));
+    $('inline-copy-btn')?.addEventListener('click', () => copyText(state.inlineContent || ''));
+    $('inline-close-btn')?.addEventListener('click', closeInlinePreview);
+
+    $('inspector-tree-filter')?.addEventListener('input', () => renderInspectorTree());
+    $('inspector-expand-all')?.addEventListener('click', () => {
+      state.collapsedDirs.clear();
+      renderSidebarTree();
+      renderInspectorTree();
+    });
+    $('inspector-collapse-all')?.addEventListener('click', () => {
+      state.collapsedDirs = new Set(collectDirPaths(state.treeNodes));
+      renderSidebarTree();
+      renderInspectorTree();
+    });
+    $('inspector-copy-btn')?.addEventListener('click', () => {
+      copyText(state.inspectorContent || '');
+      const btn = $('inspector-copy-btn');
+      if (btn) {
+        const orig = btn.innerHTML;
+        btn.innerHTML = '<i class="fas fa-check"></i> Copied';
+        setTimeout(() => { btn.innerHTML = orig; }, 1200);
+      }
+    });
+    $('inspector-wrap-btn')?.addEventListener('click', () => {
+      state.inspectorWrap = !state.inspectorWrap;
+      $('inspector-wrap-btn')?.classList.toggle('active', state.inspectorWrap);
+      $('inspector-code-lines')?.classList.toggle('is-wrapped', state.inspectorWrap);
+    });
+    $('reasoning-tab')?.addEventListener('shown.bs.tab', () => {
+      if (state.running || state.reasoningStartedAt) updateReasoningView(true);
+    });
+
     $('refresh-context').addEventListener('click', () => { loadContext(); if (state.session) loadSession(state.session); });
     $('clear-activity').addEventListener('click', clearActivity);
     $('clear-reasoning').addEventListener('click', resetReasoning);

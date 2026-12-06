@@ -214,7 +214,7 @@
       foot.className = 'app-footer chege-footer';
       foot.innerHTML = `
         <div class="container-fluid d-flex flex-wrap justify-content-between align-items-center gap-2">
-          <span><strong>Chege Agent</strong> · personal, local-only · no login, no telemetry</span>
+          <span><strong>Chege Agent</strong> <span class="chege-build-meta" data-chege-build-meta></span> · personal, local-only · no login, no telemetry</span>
           <span class="chege-footer-links">
             <a href="/guide">Guide</a> · <a href="/setup">Setup</a> · <a href="/settings">Settings</a> ·
             <a href="/tools">Tools</a> · <a href="/models">Models</a> · <a href="/api">API</a> · <a href="/security">Safety</a> · <a href="/status">Status</a> ·
@@ -224,7 +224,48 @@
     }
 
     syncTheme(themePreference());
+    populateBuildInfo();
   }
+
+  function formatCommitTime(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleString([], { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+  }
+
+  let buildInfoPromise = null;
+  function populateBuildInfo() {
+    if (!buildInfoPromise) {
+      buildInfoPromise = fetch('/healthz', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null);
+    }
+    buildInfoPromise.then((info) => {
+      if (!info) return;
+      const ver = info.version ? `v${info.version}` : '';
+      const sha = info.git_commit_short && info.git_commit_short !== 'dev' ? info.git_commit_short : '';
+      const when = formatCommitTime(info.git_commit_time);
+      const label = [ver, sha, when].filter(Boolean).join(' · ');
+      const tip = [
+        info.version ? `Version: v${info.version}` : '',
+        info.git_commit && info.git_commit !== 'unknown' ? `Commit: ${info.git_commit}` : '',
+        info.git_commit_time ? `Committed: ${info.git_commit_time}` : '',
+        info.build_time ? `Built: ${info.build_time}` : '',
+      ].filter(Boolean).join('\n');
+      document.querySelectorAll('[data-chege-build-meta]').forEach((el) => {
+        el.textContent = label ? `(${label})` : '';
+        if (tip) el.title = tip;
+      });
+      const statusFoot = document.getElementById('health-build-foot');
+      if (statusFoot && label) {
+        statusFoot.textContent = label;
+        if (tip) statusFoot.title = tip;
+      }
+    });
+  }
+
+  document.addEventListener('DOMContentLoaded', populateBuildInfo);
 
   function alertBox(message, kind) {
     const host = document.getElementById('chege-alerts');

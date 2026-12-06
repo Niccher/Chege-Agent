@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+import mimetypes
 from pathlib import Path
 import subprocess
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -9,6 +11,78 @@ from chege_agent.db.models import Project
 from chege_agent.security.paths import resolve_in
 
 router = APIRouter(prefix="/files", tags=["files"])
+
+_MAX_INLINE_BYTES = 5 * 1024 * 1024
+
+_LANGUAGE_BY_EXT: dict[str, str] = {
+    ".c": "c",
+    ".h": "c",
+    ".cpp": "cpp",
+    ".cc": "cpp",
+    ".cxx": "cpp",
+    ".hpp": "cpp",
+    ".hh": "cpp",
+    ".py": "python",
+    ".pyi": "python",
+    ".js": "javascript",
+    ".mjs": "javascript",
+    ".cjs": "javascript",
+    ".jsx": "javascript",
+    ".ts": "typescript",
+    ".tsx": "typescript",
+    ".php": "php",
+    ".html": "html",
+    ".htm": "html",
+    ".css": "css",
+    ".scss": "scss",
+    ".less": "less",
+    ".json": "json",
+    ".yaml": "yaml",
+    ".yml": "yaml",
+    ".toml": "toml",
+    ".ini": "ini",
+    ".cfg": "ini",
+    ".xml": "xml",
+    ".svg": "xml",
+    ".md": "markdown",
+    ".markdown": "markdown",
+    ".sh": "bash",
+    ".bash": "bash",
+    ".zsh": "bash",
+    ".sql": "sql",
+    ".rs": "rust",
+    ".go": "go",
+    ".java": "java",
+    ".kt": "kotlin",
+    ".rb": "ruby",
+    ".cs": "csharp",
+    ".swift": "swift",
+    ".dart": "dart",
+    ".lua": "lua",
+    ".r": "r",
+    ".txt": "plaintext",
+    ".env": "bash",
+    ".gitignore": "plaintext",
+    ".dockerignore": "plaintext",
+}
+
+_LANGUAGE_BY_NAME: dict[str, str] = {
+    "dockerfile": "dockerfile",
+    "makefile": "makefile",
+    "cmakelists.txt": "cmake",
+    "readme": "markdown",
+    "license": "plaintext",
+}
+
+
+def _detect_language(path: Path) -> str:
+    name_lower = path.name.lower()
+    if name_lower in _LANGUAGE_BY_NAME:
+        return _LANGUAGE_BY_NAME[name_lower]
+    if name_lower.endswith(".dockerfile"):
+        return "dockerfile"
+    ext = path.suffix.lower()
+    return _LANGUAGE_BY_EXT.get(ext, "plaintext")
 
 
 class CommitRequest(BaseModel):
@@ -130,16 +204,53 @@ def get_file_content(
     if full_path.is_dir():
         raise HTTPException(status_code=400, detail="Path is a directory")
 
-    if full_path.stat().st_size > 5 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="File too large to display directly in editor (exceeds 5MB)")
+    stat = full_path.stat()
+    size_bytes = int(stat.st_size)
+    modified_at = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
+    guessed_mime, _ = mimetypes.guess_type(full_path.name)
+    language = _detect_language(full_path)
+
+    if size_bytes > _MAX_INLINE_BYTES:
+        return {
+            "content": None,
+            "filepath": filepath,
+            "kind": "too_large",
+            "size_bytes": size_bytes,
+            "mime_type": guessed_mime or "application/octet-stream",
+            "language": language,
+            "line_count": None,
+            "modified_at": modified_at,
+            "truncated": True,
+        }
 
     with open(full_path, "rb") as f:
         header_chunk = f.read(4096)
         if b"\x00" in header_chunk:
-            raise HTTPException(status_code=400, detail="Binary files cannot be viewed in text editor")
+            return {
+                "content": None,
+                "filepath": filepath,
+                "kind": "binary",
+                "size_bytes": size_bytes,
+                "mime_type": guessed_mime or "application/octet-stream",
+                "language": "binary",
+                "line_count": None,
+                "modified_at": modified_at,
+                "truncated": False,
+            }
 
     content = full_path.read_text(encoding="utf-8", errors="replace")
-    return {"content": content, "filepath": filepath}
+    line_count = len(content.splitlines()) if content else 0
+    return {
+        "content": content,
+        "filepath": filepath,
+        "kind": "text",
+        "size_bytes": size_bytes,
+        "mime_type": guessed_mime or "text/plain",
+        "language": language,
+        "line_count": line_count,
+        "modified_at": modified_at,
+        "truncated": False,
+    }
 
 
 @router.get("/diff")

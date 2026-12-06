@@ -20,7 +20,12 @@ services:
       - chege-net
 
   chege-agent:
-    build: .
+    build:
+      context: .
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
+        GIT_COMMIT_TIME: ${GIT_COMMIT_TIME:-}
+        BUILD_TIME: ${BUILD_TIME:-}
     image: chege-agent-web:0.3.1
     container_name: chege-agent-web
     ports:
