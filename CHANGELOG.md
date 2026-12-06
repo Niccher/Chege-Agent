@@ -5,6 +5,23 @@ All notable changes to Chege Agent are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Unique Chat URLs (`/app/c/<session_id>` and `/app/p/<project_slug>`):** Bookmarkable, refresh-safe chat deep links with `history.pushState`/`popstate` Back/Forward navigation, `localStorage` last-chat fallback, a copy-link button in the Playground header, and `project_slug`/`project_name` returned by `GET /api/v1/sessions/{session_id}`.
+- **Thinking-Loop Evasion (`ThinkingLoopGuard` + `Think` Toggle):**
+  - Real-time `ThinkingLoopGuard` in `loop_guard.py` / `run_manager.py` detects repeated thoughts, hesitation spirals (`"Wait, ... Let me check ... So the next step ..."`), and runaway char/time budgets (12,000 chars / 120s) on streamed reasoning, interrupting the loop and retrying concisely with `ollama_think=False` (and `/no_think` for Qwen3 on `llama.cpp`).
+  - Automatic Qwen3/QwQ-safe thinking sampling (`temperature >= 0.6`, `top_p >= 0.95`, `top_k = 20`, `repeat_penalty >= 1.15`) to prevent greedy/low-temperature repetition loops.
+  - Per-run `think` override (`POST /api/v1/runs`, preserved across approval pauses and `ask_user` replies) exposed via a `Think: Auto / On / Off` selector in the Playground composer bar, plus a concise-reasoning guideline in the system prompt.
+
+### Changed
+- **Unified Collapsible & Persistent `AGENT` Tool Cards:** Live and reloaded tool calls now render identically inside a single chronological `AGENT` bubble using collapsible `<details class="tool-card">` cards with warm styling, inline argument previews, full persisted `tool_calls_json` argument pairing, auto-collapse on success, and auto-expand on errors.
+- **Chronological Reasoning Placement & Timer Display:** Per-step `REASONING` accordions now render inside the `AGENT` bubble in strict chronological order alongside tool calls, displaying `Thinking X.Xs…` while streaming, `Thought for X.Xs` when persisted with a duration, and `Thought` for older rows without a stored duration.
+
+### Fixed
+- Recorded accurate non-zero `thinking_ms` on all thinking-bearing assistant messages (advancing `thinking_ended` when content/tool calls begin or stream finishes) and preserved `thinking_ms` when forking a session (`POST /api/v1/sessions/{id}/fork`).
+- Eliminated double `loadSession` fetches and duplicate browser history entries when creating or forking threads.
+
 ## [0.3.1] - 2026-12-06
 
 ### Fixed

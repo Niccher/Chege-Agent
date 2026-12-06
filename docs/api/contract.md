@@ -46,12 +46,12 @@ Brain body: `{"goal":"...","stack":"...","notes":"..."}`.
 |---|---|---|
 | GET | `/sessions/by-project/{slug}` | `{"sessions":[...]}` |
 | POST | `/sessions` | `201`, `Location: /api/v1/sessions/{id}`, `{"session":{...}}` |
-| GET | `/sessions/{id}` | `{"session":{...},"messages":[...],"todos":[...]}` |
+| GET | `/sessions/{id}` | `{"session":{...},"project_slug":"...","project_name":"...","messages":[...],"todos":[...],"latest_run":{...}\|null}` |
 | DELETE | `/sessions/{id}?confirm={id}` | Deletes one thread, its messages/runs/events/tool records; keeps the project workspace |
 | POST | `/sessions/{id}/fork` | `201`, `Location: /api/v1/sessions/{id}`, `{"forked_session":{...},"messages_copied":n}` |
 | POST | `/sessions/{id}/todos` | `{"status":"ok"}` |
 
-Create body: `{"project_slug":"demo","title":"Main Thread"}`. `POST /sessions` also supports forking from an existing thread, and `POST /sessions/{id}/todos` updates the thread's task list. The Web UI exposes these through New Project / New Thread / Fork Thread modals; threads share the project workspace, so concurrent runs in the same project can collide on files.
+Create body: `{"project_slug":"demo","title":"Main Thread"}`. `POST /sessions` also supports forking from an existing thread (preserving `thinking_ms` and tool metadata), and `POST /sessions/{id}/todos` updates the thread's task list. The Web UI exposes these through New Project / New Thread / Fork Thread modals and maps each chat to a unique deep-link URL (`/app/c/{session_id}`, plus `/app/p/{project_slug}`); threads share the project workspace, so concurrent runs in the same project can collide on files.
 
 ## Runs — `/api/v1/runs`
 
@@ -64,7 +64,7 @@ Create body: `{"project_slug":"demo","title":"Main Thread"}`. `POST /sessions` a
 | POST | `/runs/{id}/revert` | `{"status":"reverted","git_ref":"..."}` (requires an automatic checkpoint) |
 | GET | `/runs/{id}/events?after=0` | SSE stream |
 
-Start body: `{"session_id":"...","prompt":"...","model":"qwen2.5-coder:latest","provider":"llama_cpp","policy_mode":"auto_edit","max_steps":50}`.
+Start body: `{"session_id":"...","prompt":"...","model":"qwen2.5-coder:latest","provider":"llama_cpp","policy_mode":"auto_edit","max_steps":50,"think":null}` (`think` is optional: `true`, `false`, or `null` for provider default, and is preserved across tool approval pauses and `ask_user` replies).
 
 Approval body: `{"approvals":[{"id":"<ToolCall id>","action":"approve"\|"reject","arguments":{...}}],"model":"..."}`.
 

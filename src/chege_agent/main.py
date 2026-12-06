@@ -163,6 +163,14 @@ def create_app() -> FastAPI:
                 include_in_schema=False, tags=["ui"],
             )
 
+        @app.get("/app/c/{session_id}", include_in_schema=False, tags=["ui"])
+        def app_session_page(session_id: str):
+            return FileResponse(str(webui_dir / "app.html"))
+
+        @app.get("/app/p/{project_slug}", include_in_schema=False, tags=["ui"])
+        def app_project_page(project_slug: str):
+            return FileResponse(str(webui_dir / "app.html"))
+
     # Optional pre-built frontend remains a fallback for unmatched paths.
     frontend_dist = settings.base_dir / "frontend" / "dist"
     if frontend_dist.exists():

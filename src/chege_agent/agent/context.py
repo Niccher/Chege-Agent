@@ -95,6 +95,7 @@ class ContextBuilder:
             "- If a required compiler, runtime, or CLI tool is missing in the sandbox (check with `which <bin>` or `command -v <bin>`), call `install_package` (e.g. apt: ['gcc', 'g++']) to install it into the project sandbox instead of giving up.",
             "- If the user asks you to create, edit, read, delete, compile, run or test files, call the corresponding tool. Do not describe a file write or shell command in prose and stop.",
             "- Never present a tool invocation as a shell snippet, `write_file path ...` line, or code block. A response that only describes tool commands without calling a tool is incomplete.",
+            "- Keep internal reasoning brief and decisive: once you know the next tool call or answer, emit it immediately without second-guessing or restating what you already observed.",
         ])
         if not use_native_tools:
             lines.append(

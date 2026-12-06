@@ -421,28 +421,90 @@ pre.doc-code.dark {
 @keyframes chege-pulse { from { opacity: .25; } to { opacity: 1; } }
 
 .tool-card {
-  border: 1px solid rgba(99, 102, 241, .28);
-  border-left: 4px solid #6366f1;
+  border: 1px solid rgba(180, 83, 9, .38);
+  border-left: 3.5px solid #b45309;
   border-radius: .55rem;
-  padding: .65rem .8rem;
   margin: .55rem 0;
   font-size: .84rem;
-  background: var(--chege-surface-alt);
+  background: rgba(254, 243, 199, .38);
   color: var(--chege-ink);
-  box-shadow: 0 1px 4px rgba(15, 23, 42, .05);
+  overflow: hidden;
+  transition: border-color .15s ease, box-shadow .15s ease;
 }
-.tool-card.is-ok { border-left-color: #16a34a; }
-.tool-card.is-error { border-left-color: #dc2626; border-color: rgba(220, 38, 38, .35); }
-.tool-card-header {
-  display: flex; align-items: center; justify-content: space-between; gap: .5rem;
+[data-bs-theme="dark"] .tool-card {
+  background: rgba(180, 83, 9, .14);
+  border-color: rgba(217, 119, 6, .42);
+}
+.tool-card.is-ok {
+  border-left-color: #b45309;
+}
+.tool-card.is-running {
+  border-left-color: #2563eb;
+  border-color: rgba(37, 99, 235, .38);
+}
+.tool-card.is-error {
+  border-left-color: #dc2626;
+  border-color: rgba(220, 38, 38, .42);
+  background: rgba(254, 226, 226, .35);
+}
+[data-bs-theme="dark"] .tool-card.is-error {
+  background: rgba(220, 38, 38, .14);
+}
+.tool-card > summary.tool-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  padding: .55rem .75rem;
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+}
+.tool-card > summary.tool-card-header::-webkit-details-marker {
+  display: none;
+}
+.tool-card > summary.tool-card-header:hover {
+  background: rgba(180, 83, 9, .07);
+}
+.tool-card .tool-chevron {
+  font-size: .7rem;
+  color: var(--chege-muted);
+  transition: transform .15s ease;
+  flex-shrink: 0;
+}
+.tool-card[open] > summary.tool-card-header .tool-chevron {
+  transform: rotate(90deg);
 }
 .tool-card .tool-name {
-  font-weight: 700; color: var(--chege-accent-strong); white-space: nowrap;
+  font-weight: 700;
+  color: #9a3412;
+  white-space: nowrap;
+}
+[data-bs-theme="dark"] .tool-card .tool-name {
+  color: #fbbf24;
+}
+.tool-card.is-error .tool-name {
+  color: #b91c1c;
+}
+[data-bs-theme="dark"] .tool-card.is-error .tool-name {
+  color: #f87171;
 }
 .tool-summary {
-  font-size: .78rem; color: var(--chege-ink); background: var(--chege-surface);
-  border: 1px solid var(--chege-border); padding: .1rem .4rem; border-radius: .3rem;
-  max-width: 100%; display: inline-block;
+  font-size: .78rem;
+  color: var(--chege-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  max-width: 100%;
+  display: inline-block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tool-card-body {
+  padding: .15rem .75rem .65rem;
+  border-top: 1px solid rgba(180, 83, 9, .16);
 }
 .tool-args-details, .tool-output-details { margin-top: .35rem; }
 .tool-args-details summary, .tool-output-details summary { cursor: pointer; user-select: none; }
@@ -450,16 +512,26 @@ pre.doc-code.dark {
   margin: .3rem 0 0; padding: .45rem .6rem; border-radius: .35rem;
   background: var(--chege-surface); border: 1px solid var(--chege-border);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: .76rem; max-height: 140px; overflow: auto;
+  font-size: .76rem; max-height: 150px; overflow: auto;
+  white-space: pre-wrap;
 }
 .tool-card .tool-result {
-  white-space: pre-wrap; max-height: 220px; overflow: auto;
+  white-space: pre-wrap; max-height: 260px; overflow: auto;
   margin: .4rem 0 0; padding: .5rem .65rem; border-radius: .35rem;
-  background: #0f172a; color: #e2e8f0;
+  background: var(--chege-surface); color: var(--chege-ink);
+  border: 1px solid var(--chege-border);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: .78rem; line-height: 1.45;
 }
 .saved-tool-card { max-width: 100%; }
+.turn-steps {
+  display: flex;
+  flex-direction: column;
+  gap: .1rem;
+}
+.turn-steps .reasoning-step {
+  margin: .45rem 0;
+}
 .approval-card {
   border: 1px solid rgba(2, 132, 199, .38);
   border-left: 4px solid #0284c7;

@@ -133,6 +133,8 @@ def get_session(session_id: str, db: Session = Depends(get_db_session)):
     except Exception:
         todos = []
 
+    project_rec = db.get(Project, session_rec.project_id)
+
     from chege_agent.db.models import Run
     latest_run = db.exec(
         select(Run).where(Run.session_id == session_id).order_by(Run.created_at.desc())
@@ -140,6 +142,8 @@ def get_session(session_id: str, db: Session = Depends(get_db_session)):
 
     return {
         "session": session_rec.model_dump(),
+        "project_slug": project_rec.slug if project_rec else None,
+        "project_name": project_rec.name if project_rec else None,
         "messages": [m.model_dump() for m in messages],
         "todos": todos,
         "latest_run": (
@@ -202,6 +206,7 @@ def fork_session(
             role=m.role,
             content=m.content,
             thinking=m.thinking,
+            thinking_ms=m.thinking_ms,
             tool_calls_json=m.tool_calls_json,
             tool_call_id=m.tool_call_id,
             tool_name=m.tool_name,

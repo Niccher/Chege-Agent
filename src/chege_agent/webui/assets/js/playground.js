@@ -155,7 +155,7 @@
     const el = $('reasoning-live');
     if (!el || !state.reasoningStartedAt) return;
     const duration = el.querySelector('.reasoning-duration');
-    if (duration) duration.textContent = `thinking ${formatDuration(Date.now() - state.reasoningStartedAt)}`;
+    if (duration) duration.textContent = `Thinking ${formatDuration(Date.now() - state.reasoningStartedAt)}…`;
   }
 
   function reasoningAccordionId() {
@@ -163,8 +163,13 @@
     return 'reasoning-' + state.reasoningSeq;
   }
 
-  function reasoningAccordionMarkup(id, durationMs, expanded, metaLine, titleLabel) {
-    const duration = durationMs ? `thinking ${formatDuration(durationMs)}` : 'thinking';
+  function reasoningAccordionMarkup(id, durationMs, expanded, metaLine, titleLabel, isLive) {
+    let duration;
+    if (isLive) {
+      duration = durationMs ? `Thinking ${formatDuration(durationMs)}…` : 'Thinking…';
+    } else {
+      duration = durationMs ? `Thought for ${formatDuration(durationMs)}` : 'Thought';
+    }
     const collapsedClass = expanded ? 'accordion-button' : 'accordion-button collapsed';
     const showClass = expanded ? ' show' : '';
     const title = titleLabel || 'Reasoning';
@@ -206,13 +211,15 @@
       const stepNum = state.currentStep || state.reasoningStepCount;
       const titleLabel = state.reasoningStepCount > 1 ? `Reasoning · Step ${stepNum}` : 'Reasoning';
       el = document.createElement('div');
-      el.className = 'chat-bubble reasoning-bubble';
+      el.className = 'reasoning-step';
       el.id = 'reasoning-live';
       const id = reasoningAccordionId();
       const started = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      el.innerHTML = reasoningAccordionMarkup(id, 0, true, started, titleLabel);
+      el.innerHTML = reasoningAccordionMarkup(id, 0, true, started, titleLabel, true);
       wireReasoningCopy(el, () => (el.dataset.finalText !== undefined ? el.dataset.finalText : state.reasoningStepText));
-      $('chat-scroll').appendChild(el);
+      const bubble = liveBubble();
+      const slot = bubble.querySelector('.turn-steps') || bubble;
+      slot.appendChild(el);
     }
     return el;
   }
@@ -224,7 +231,7 @@
       if (state.reasoningStartedAt) {
         const elapsed = Date.now() - state.reasoningStartedAt;
         const duration = bubble.querySelector('.reasoning-duration');
-        if (duration) duration.textContent = `thinking ${formatDuration(elapsed)}`;
+        if (duration) duration.textContent = `Thought for ${formatDuration(elapsed)}`;
       }
       const collapseEl = bubble.querySelector('.accordion-collapse');
       if (collapseEl && window.bootstrap) {
@@ -439,6 +446,7 @@
       el.id = 'assistant-live';
       const started = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       el.innerHTML = `<div class="message-head"><span class="role">Agent</span></div>
+        <div class="turn-steps"></div>
         <div class="message-body"></div>
         <div class="message-footer">
           <span class="message-meta">${esc(started)} · streaming</span>
@@ -496,69 +504,273 @@
     return { failed: false, label: 'Done' };
   }
 
-  function buildSavedToolCard(name, resultText, timeLabel) {
-    const status = detectToolExit(resultText, false);
-    const card = document.createElement('div');
-    card.className = `tool-card saved-tool-card ${status.failed ? 'is-error' : 'is-ok'}`;
-    const badgeCls = status.failed ? 'bg-danger-subtle text-danger-emphasis' : 'bg-success-subtle text-success-emphasis';
-    const badgeIcon = status.failed ? 'fa-circle-xmark' : 'fa-circle-check';
-    card.innerHTML = `<div class="tool-card-header">
+  function formatToolArgsInline(args) {
+    if (args == null) return '';
+    if (typeof args === 'string') {
+      const trimmed = args.trim();
+      return trimmed && trimmed !== '{}' ? trimmed : '';
+    }
+    if (typeof args === 'object') {
+      const keys = Object.keys(args);
+      if (!keys.length) return '';
+      try { return JSON.stringify(args); } catch (_) { return ''; }
+    }
+    return String(args);
+  }
+
+  function parseToolCallsJson(raw) {
+    if (!raw) return [];
+    try {
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function buildToolCardElement(name, args, resultText, opts) {
+    const o = opts || {};
+    const isRunning = !!o.running;
+    const status = isRunning
+      ? { failed: false, label: 'Running…' }
+      : detectToolExit(resultText, !!o.isError);
+    const card = document.createElement('details');
+    card.className = `tool-card ${isRunning ? 'is-running' : (status.failed ? 'is-error' : 'is-ok')}`;
+    if (o.id) card.id = o.id;
+    card.dataset.tool = name;
+    if (isRunning) card.dataset.startedAt = String(Date.now());
+    // Expand errors by default; collapse completed OK calls by default (user can click to open).
+    if (o.open != null ? o.open : status.failed) {
+      card.open = true;
+    }
+
+    const inlineArgs = formatToolArgsInline(args);
+    let argsPretty = '';
+    if (args != null) {
+      try {
+        const obj = typeof args === 'string' ? JSON.parse(args) : args;
+        if (obj && typeof obj === 'object' && Object.keys(obj).length) {
+          argsPretty = JSON.stringify(obj, null, 2);
+        }
+      } catch (_) {
+        if (typeof args === 'string' && args.trim()) argsPretty = args.trim();
+      }
+    }
+
+    const badgeCls = isRunning
+      ? 'bg-primary-subtle text-primary-emphasis'
+      : (status.failed ? 'bg-danger-subtle text-danger-emphasis' : 'bg-success-subtle text-success-emphasis');
+    const badgeIcon = isRunning
+      ? 'fa-spinner fa-spin'
+      : (status.failed ? 'fa-circle-xmark' : 'fa-circle-check');
+
+    card.innerHTML = `<summary class="tool-card-header">
         <div class="d-flex align-items-center gap-2 min-w-0">
+          <i class="fas fa-chevron-right tool-chevron"></i>
           <span class="tool-name"><i class="fas ${toolIconFor(name)} me-1"></i>${esc(name)}</span>
-          ${timeLabel ? `<span class="small text-muted">${esc(timeLabel)}</span>` : ''}
+          ${inlineArgs ? `<code class="tool-summary" title="${esc(inlineArgs)}">${esc(inlineArgs)}</code>` : ''}
         </div>
-        <div class="d-flex align-items-center gap-1 flex-shrink-0">
+        <div class="d-flex align-items-center gap-2 flex-shrink-0">
+          <span class="tool-duration small text-muted">${esc(o.timeLabel || '')}</span>
           <span class="badge ${badgeCls} tool-status-badge"><i class="fas ${badgeIcon} me-1"></i>${esc(status.label)}</span>
           <button type="button" class="btn btn-xs btn-outline-secondary tool-copy-btn" title="Copy output"><i class="far fa-copy"></i></button>
         </div>
-      </div>
-      <details class="tool-output-details"${status.failed ? ' open' : ''}>
-        <summary class="small text-muted">Output</summary>
-        <pre class="tool-result"></pre>
-      </details>`;
-    card.querySelector('.tool-result').textContent = resultText || '(no output)';
-    card.querySelector('.tool-copy-btn')?.addEventListener('click', () => copyText(resultText || ''));
+      </summary>
+      <div class="tool-card-body">
+        ${argsPretty ? `<div class="tool-args-wrap"><div class="small text-muted">Arguments</div><pre class="tool-args-pre">${esc(argsPretty)}</pre></div>` : ''}
+        <div class="tool-result-wrap">
+          <pre class="tool-result"></pre>
+        </div>
+      </div>`;
+
+    card.querySelector('.tool-result').textContent = isRunning ? 'Running…' : (resultText || '(no output)');
+    card.querySelector('.tool-copy-btn')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      copyText(card.querySelector('.tool-result')?.textContent || '');
+    });
+    return card;
+  }
+
+  function buildSavedToolCard(name, resultText, timeLabel, args) {
+    const card = buildToolCardElement(name, args, resultText, {
+      running: false,
+      timeLabel: timeLabel || '',
+    });
+    card.classList.add('saved-tool-card');
     return card;
   }
 
   function addToolCard(name, args) {
     const id = 'tool-card-' + (++state.toolSeq);
-    const card = document.createElement('div');
-    card.className = 'tool-card is-running';
-    card.id = id;
-    card.dataset.tool = name;
-    card.dataset.startedAt = String(Date.now());
-    const summary = formatToolSummary(name, args);
-    const argsPretty = JSON.stringify(args || {}, null, 2);
-    card.innerHTML = `<div class="tool-card-header">
-        <div class="d-flex align-items-center gap-2 min-w-0">
-          <span class="tool-name"><i class="fas ${toolIconFor(name)} me-1"></i>${esc(name)}</span>
-          ${summary ? `<code class="tool-summary text-truncate" title="${esc(summary)}">${esc(summary)}</code>` : ''}
-        </div>
-        <div class="d-flex align-items-center gap-1 flex-shrink-0">
-          <span class="tool-duration small text-muted"></span>
-          <span class="badge bg-primary-subtle text-primary-emphasis tool-status-badge"><i class="fas fa-spinner fa-spin me-1"></i>Running…</span>
-          <button type="button" class="btn btn-xs btn-outline-secondary tool-copy-btn" title="Copy output"><i class="far fa-copy"></i></button>
-        </div>
-      </div>
-      <details class="tool-args-details">
-        <summary class="small text-muted">Arguments</summary>
-        <pre class="tool-args-pre">${esc(argsPretty)}</pre>
-      </details>
-      <div class="tool-result-wrap">
-        <pre class="tool-result">Running…</pre>
-      </div>`;
-    card.querySelector('.tool-copy-btn')?.addEventListener('click', () => {
-      copyText(card.querySelector('.tool-result')?.textContent || '');
+    const card = buildToolCardElement(name, args, '', {
+      id: id,
+      running: true,
+      open: false,
     });
     const chatScroll = $('chat-scroll');
     const stick = isNearBottom(chatScroll, 64);
     const bubble = liveBubble();
-    const footer = bubble.querySelector('.message-footer');
-    if (footer) bubble.insertBefore(card, footer);
-    else bubble.appendChild(card);
+    const slot = bubble.querySelector('.turn-steps');
+    if (slot) slot.appendChild(card);
+    else {
+      const footer = bubble.querySelector('.message-footer');
+      if (footer) bubble.insertBefore(card, footer);
+      else bubble.appendChild(card);
+    }
     if (stick && chatScroll) chatScroll.scrollTop = chatScroll.scrollHeight;
     return card;
+  }
+
+  function renderSessionMessages(messages) {
+    const scroll = $('chat-scroll');
+    scroll.innerHTML = '';
+    resetReasoning();
+
+    let currentAgentBubble = null;
+    let currentAgentBody = null;
+    let currentAgentFooter = null;
+    let currentAgentTextParts = [];
+    let lastAgentMeta = null;
+    const pendingArgsById = new Map();
+    const pendingArgsByName = new Map();
+
+    function ensureAgentBubble() {
+      if (currentAgentBubble) return currentAgentBubble;
+      const bubble = document.createElement('div');
+      bubble.className = 'chat-bubble';
+      bubble.innerHTML = `<div class="message-head"><span class="role">Agent</span></div>
+        <div class="turn-steps"></div>
+        <div class="message-body"></div>`;
+      const footer = document.createElement('div');
+      footer.className = 'message-footer';
+      bubble.appendChild(footer);
+      scroll.appendChild(bubble);
+      currentAgentBubble = bubble;
+      currentAgentBody = bubble.querySelector('.message-body');
+      currentAgentFooter = footer;
+      return bubble;
+    }
+
+    function finalizeAgentBubble() {
+      if (!currentAgentBubble) return;
+      const fullText = currentAgentTextParts.join('\n\n').trim();
+      if (fullText) {
+        currentAgentBody.innerHTML = Chege.markdown(fullText);
+      } else {
+        currentAgentBody.remove();
+      }
+      const metaEl = document.createElement('span');
+      metaEl.className = 'message-meta';
+      metaEl.textContent = messageMetaLine(lastAgentMeta);
+      currentAgentFooter.appendChild(metaEl);
+      addMessageActions(currentAgentFooter, 'assistant', fullText);
+      currentAgentBubble = null;
+      currentAgentBody = null;
+      currentAgentFooter = null;
+      currentAgentTextParts = [];
+      lastAgentMeta = null;
+    }
+
+    function appendReasoningStep(thinking, meta) {
+      const bubble = ensureAgentBubble();
+      const slot = bubble.querySelector('.turn-steps');
+      const metrics = parseMetrics(meta);
+      const failureData = metrics && metrics.failure ? metrics.failure : null;
+      const thinkingDuration = (meta && meta.thinking_ms)
+        || (metrics && metrics.thinking_ms)
+        || (failureData && failureData.reasoning_ms)
+        || 0;
+      const reasoning = document.createElement('div');
+      reasoning.className = 'reasoning-step';
+      const id = reasoningAccordionId();
+      reasoning.innerHTML = reasoningAccordionMarkup(
+        id,
+        thinkingDuration,
+        false,
+        messageTimeLine(meta),
+        null,
+        false,
+      );
+      reasoning.querySelector('.reasoning-content').textContent = thinking;
+      wireReasoningCopy(reasoning, () => thinking);
+      slot.appendChild(reasoning);
+      state.reasoning = state.reasoning ? (state.reasoning + '\n\n' + thinking) : thinking;
+      updateReasoningView();
+    }
+
+    (messages || []).forEach((m) => {
+      if (m.role === 'user') {
+        finalizeAgentBubble();
+        pushMessage('user', m.content, null, m);
+        return;
+      }
+
+      if (m.role === 'assistant') {
+        const toolCalls = parseToolCallsJson(m.tool_calls_json);
+        toolCalls.forEach((tc) => {
+          const fn = tc && tc.function ? tc.function : tc;
+          const fnName = (fn && fn.name) || '';
+          const fnArgs = fn ? fn.arguments : null;
+          const callId = tc && tc.id ? String(tc.id) : '';
+          if (callId) pendingArgsById.set(callId, { name: fnName, arguments: fnArgs });
+          if (fnName) {
+            if (!pendingArgsByName.has(fnName)) pendingArgsByName.set(fnName, []);
+            pendingArgsByName.get(fnName).push(fnArgs);
+          }
+        });
+
+        if (m.thinking) {
+          if (currentAgentBubble && currentAgentTextParts.length) {
+            finalizeAgentBubble();
+          }
+          appendReasoningStep(m.thinking, m);
+          if (!lastAgentMeta) lastAgentMeta = m;
+        }
+
+        const metrics = parseMetrics(m);
+        const failureData = metrics && metrics.failure ? metrics.failure : null;
+        const hasText = Boolean((m.content || '').trim());
+
+        if (hasText || toolCalls.length) {
+          ensureAgentBubble();
+          if (hasText) currentAgentTextParts.push(m.content);
+          lastAgentMeta = m;
+        } else if (!m.thinking && !failureData) {
+          ensureAgentBubble();
+          lastAgentMeta = m;
+        }
+
+        if (failureData) {
+          finalizeAgentBubble();
+          renderFailureCard(failureData, { appendOnly: true });
+        }
+        return;
+      }
+
+      if (m.role === 'tool') {
+        const bubble = ensureAgentBubble();
+        const slot = bubble.querySelector('.turn-steps');
+        const toolName = m.tool_name || 'tool';
+        let args = null;
+        if (m.tool_call_id && pendingArgsById.has(String(m.tool_call_id))) {
+          args = pendingArgsById.get(String(m.tool_call_id)).arguments;
+          pendingArgsById.delete(String(m.tool_call_id));
+        } else if (pendingArgsByName.has(toolName) && pendingArgsByName.get(toolName).length) {
+          args = pendingArgsByName.get(toolName).shift();
+        }
+        const card = buildSavedToolCard(toolName, m.content || '', messageTimeLine(m), args);
+        slot.appendChild(card);
+        if (!lastAgentMeta) lastAgentMeta = m;
+        return;
+      }
+    });
+
+    finalizeAgentBubble();
+    if (!messages || !messages.length) {
+      scroll.innerHTML = '<div class="empty-state"><i class="fas fa-comments fa-3x mb-3"></i><p>Send a prompt to start the agent.</p></div>';
+    }
+    scroll.scrollTop = scroll.scrollHeight;
   }
 
   /* ------------------------------------------------------------------ */
@@ -1389,6 +1601,7 @@
           const status = detectToolExit(resultText, !!d.is_error);
           card.classList.remove('is-running');
           card.classList.add(status.failed ? 'is-error' : 'is-ok');
+          if (status.failed) card.open = true;
           const badge = card.querySelector('.tool-status-badge');
           if (badge) {
             badge.className = `badge tool-status-badge ${status.failed ? 'bg-danger-subtle text-danger-emphasis' : 'bg-success-subtle text-success-emphasis'}`;
@@ -1492,9 +1705,60 @@
   }
 
   /* ------------------------------------------------------------------ */
+  /* Chat URL routing & persistence                                      */
+  /* ------------------------------------------------------------------ */
+  const LAST_CHAT_KEY = 'chege:last-chat';
+  const THINK_MODE_KEY = 'chege:think-mode';
+
+  function parseRouteFromUrl() {
+    const path = window.location.pathname || '/app';
+    const chatMatch = /^\/app\/c\/([^/]+)\/?$/.exec(path);
+    if (chatMatch) return { sessionId: decodeURIComponent(chatMatch[1]), projectSlug: null };
+    const projMatch = /^\/app\/p\/([^/]+)\/?$/.exec(path);
+    if (projMatch) return { sessionId: null, projectSlug: decodeURIComponent(projMatch[1]) };
+    const params = new URLSearchParams(window.location.search || '');
+    return {
+      sessionId: params.get('session') || params.get('c') || null,
+      projectSlug: params.get('project') || params.get('p') || null,
+    };
+  }
+
+  function readLastChat() {
+    try { return JSON.parse(localStorage.getItem(LAST_CHAT_KEY) || 'null'); } catch (_) { return null; }
+  }
+
+  function saveLastChat(projectSlug, sessionId) {
+    try {
+      localStorage.setItem(LAST_CHAT_KEY, JSON.stringify({ projectSlug: projectSlug || null, sessionId: sessionId || null }));
+    } catch (_) {}
+  }
+
+  function syncChatUrl(sessionId, opts) {
+    const o = opts || {};
+    if (o.skipUrl) return;
+    let targetPath = '/app';
+    if (sessionId) targetPath = '/app/c/' + encodeURIComponent(sessionId);
+    else if (state.project) targetPath = '/app/p/' + encodeURIComponent(state.project);
+    if (window.location.pathname !== targetPath || window.location.search) {
+      const fn = o.replace ? 'replaceState' : 'pushState';
+      try {
+        window.history[fn]({ projectSlug: state.project, sessionId: sessionId || null }, '', targetPath);
+      } catch (_) {}
+    }
+    saveLastChat(state.project, sessionId || null);
+  }
+
+  function selectedThinkOverride() {
+    const val = $('think-select')?.value || 'auto';
+    if (val === 'on') return true;
+    if (val === 'off') return false;
+    return null;
+  }
+
+  /* ------------------------------------------------------------------ */
   /* Projects, sessions and modals                                       */
   /* ------------------------------------------------------------------ */
-  async function loadProjects() {
+  async function loadProjects(routeHint) {
     try {
       const data = await Chege.api('/projects');
       state.projects = data.projects || [];
@@ -1502,16 +1766,46 @@
       select.innerHTML = state.projects.length
         ? state.projects.map((p) => `<option value="${esc(p.slug)}">${esc(p.name)}</option>`).join('')
         : '<option value="">No projects yet</option>';
-      if (state.projects.length) {
-        await selectProject($('project-select').value || state.projects[0].slug);
-      } else {
+      if (!state.projects.length) {
         $('chat-scroll').innerHTML = '<div class="empty-state"><i class="fas fa-folder-open fa-3x mb-3"></i><p>Create a project to begin.</p></div>';
+        return;
       }
+
+      const route = routeHint || parseRouteFromUrl();
+      const last = readLastChat();
+      let targetProject = route.projectSlug || null;
+      let targetSession = route.sessionId || null;
+
+      // If URL specifies /app/c/<session_id>, resolve its parent project first.
+      if (targetSession && !targetProject) {
+        try {
+          const sData = await Chege.api(`/sessions/${encodeURIComponent(targetSession)}`);
+          if (sData && sData.project_slug) targetProject = sData.project_slug;
+        } catch (_) {
+          Chege.alertBox('That chat link was not found — opening your latest thread instead.', 'warning');
+          targetSession = null;
+        }
+      }
+
+      if (!targetProject && last && last.projectSlug) {
+        targetProject = last.projectSlug;
+        if (!targetSession && last.sessionId) targetSession = last.sessionId;
+      }
+
+      const validProject = state.projects.some((p) => p.slug === targetProject)
+        ? targetProject
+        : state.projects[0].slug;
+      select.value = validProject;
+      await selectProject(validProject, { targetSessionId: targetSession, replaceUrl: true });
     } catch (e) { Chege.alertBox(e.message, 'danger'); }
   }
 
-  async function selectProject(slug) {
+  async function selectProject(slug, opts) {
+    const o = opts || {};
     state.project = slug;
+    if ($('project-select') && $('project-select').value !== slug) {
+      $('project-select').value = slug;
+    }
     state.activeFile = null;
     state.inspectorFile = null;
     state.collapsedDirs = new Set();
@@ -1522,28 +1816,38 @@
       state.sessions = data.sessions || [];
       const select = $('session-select');
       select.innerHTML = state.sessions.map((s) => `<option value="${esc(s.id)}">${esc(s.title)}</option>`).join('');
-      if (state.sessions.length) await loadSession($('session-select').value || state.sessions[0].id);
-      else { state.session = null; renderTodos([]); $('project-context').innerHTML = '<p class="small text-muted">No threads yet — create one to start chatting.</p>'; }
+      if (state.sessions.length) {
+        const chosen = (o.targetSessionId && state.sessions.some((s) => s.id === o.targetSessionId))
+          ? o.targetSessionId
+          : state.sessions[0].id;
+        select.value = chosen;
+        await loadSession(chosen, { replaceUrl: !!o.replaceUrl, skipUrl: !!o.skipUrl });
+      } else {
+        state.session = null;
+        syncChatUrl(null, { replace: !!o.replaceUrl, skipUrl: !!o.skipUrl });
+        renderTodos([]);
+        $('chat-scroll').innerHTML = '<div class="empty-state"><i class="fas fa-comments fa-3x mb-3"></i><p>Create a thread to start chatting.</p></div>';
+        $('project-context').innerHTML = '<p class="small text-muted">No threads yet — create one to start chatting.</p>';
+      }
       loadFiles(); loadDiff(); loadTools(); loadProjectVerifyCommand();
     } catch (e) { Chege.alertBox(e.message, 'danger'); }
   }
 
-  async function loadSession(id) {
+  async function loadSession(id, opts) {
+    const o = opts || {};
     state.session = id;
+    if ($('session-select') && $('session-select').value !== id) {
+      $('session-select').value = id;
+    }
     try {
       const data = await Chege.api(`/sessions/${encodeURIComponent(id)}`);
       state.messages = data.messages || [];
       $('session-title').textContent = data.session.title || 'Thread';
-      const scroll = $('chat-scroll');
-      scroll.innerHTML = '';
-      resetReasoning();
-      state.messages.forEach((m) => pushMessage(m.role, m.content, m.thinking, m));
-      if (!state.messages.length) {
-        scroll.innerHTML = '<div class="empty-state"><i class="fas fa-comments fa-3x mb-3"></i><p>Send a prompt to start the agent.</p></div>';
-      }
+      renderSessionMessages(state.messages);
       renderResumeBanner(data.latest_run || null);
       renderTodos(data.todos || []);
       loadContext();
+      syncChatUrl(id, { replace: !!o.replaceUrl, skipUrl: !!o.skipUrl });
     } catch (e) { Chege.alertBox(e.message, 'danger'); }
   }
 
@@ -1601,9 +1905,7 @@
         method: 'POST', body: { project_slug: state.project, title: $('new-session-title').value.trim() || 'New Thread' }
       });
       bootstrap.Modal.getInstance($('session-modal')).hide();
-      await selectProject(state.project);
-      $('session-select').value = data.session.id;
-      await loadSession(data.session.id);
+      await selectProject(state.project, { targetSessionId: data.session.id });
     } catch (e) { Chege.alertBox(e.message, 'danger'); }
   }
 
@@ -1623,9 +1925,7 @@
         body: { new_title: $('fork-title').value.trim() || 'Forked Thread', up_to_message_id: $('fork-up-to').value || null }
       });
       bootstrap.Modal.getInstance($('fork-modal')).hide();
-      await selectProject(state.project);
-      $('session-select').value = data.forked_session.id;
-      await loadSession(data.forked_session.id);
+      await selectProject(state.project, { targetSessionId: data.forked_session.id });
       Chege.alertBox(`Forked thread (${data.messages_copied} messages copied).`, 'success');
     } catch (e) { Chege.alertBox(e.message, 'danger'); }
   }
@@ -1657,6 +1957,7 @@
           model: $('model-select').value || 'qwen2.5-coder:latest',
           provider: $('provider-select').value || null,
           policy_mode: $('policy-select').value,
+          think: selectedThinkOverride(),
         }
       });
       state.runId = data.run_id;
@@ -1899,6 +2200,39 @@
     $('create-session-confirm').addEventListener('click', createSession);
     $('fork-session-btn').addEventListener('click', openForkModal);
     $('fork-confirm').addEventListener('click', forkSession);
+    $('copy-chat-url-btn')?.addEventListener('click', () => {
+      if (!state.session) return;
+      const url = `${window.location.origin}/app/c/${encodeURIComponent(state.session)}`;
+      copyText(url);
+      const btn = $('copy-chat-url-btn');
+      if (btn) {
+        const orig = btn.innerHTML;
+        btn.innerHTML = '<i class="fas fa-check text-success"></i>';
+        setTimeout(() => { btn.innerHTML = orig; }, 1200);
+      }
+    });
+    const thinkSelect = $('think-select');
+    if (thinkSelect) {
+      try {
+        const savedThink = localStorage.getItem(THINK_MODE_KEY);
+        if (savedThink && ['auto', 'on', 'off'].includes(savedThink)) thinkSelect.value = savedThink;
+      } catch (_) {}
+      thinkSelect.addEventListener('change', () => {
+        try { localStorage.setItem(THINK_MODE_KEY, thinkSelect.value); } catch (_) {}
+      });
+    }
+    window.addEventListener('popstate', async () => {
+      const route = parseRouteFromUrl();
+      if (route.sessionId) {
+        if (state.sessions.some((s) => s.id === route.sessionId)) {
+          await loadSession(route.sessionId, { skipUrl: true });
+        } else {
+          await loadProjects(route);
+        }
+      } else if (route.projectSlug && state.projects.some((p) => p.slug === route.projectSlug)) {
+        await selectProject(route.projectSlug, { skipUrl: true });
+      }
+    });
     $('provider-select').addEventListener('change', loadModelsForProvider);
     $('send-btn').addEventListener('click', sendPrompt);
     $('prompt-input').addEventListener('keydown', (e) => {

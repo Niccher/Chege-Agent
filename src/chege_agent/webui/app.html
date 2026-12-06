@@ -69,6 +69,7 @@
                       <button id="new-project-btn" class="btn btn-sm btn-outline-primary text-nowrap" title="Create a new project"><i class="fas fa-plus"></i> Project</button>
                       <button id="new-session-btn" class="btn btn-sm btn-outline-secondary text-nowrap" title="Create a new thread"><i class="fas fa-plus"></i> Thread</button>
                       <button id="fork-session-btn" class="btn btn-sm btn-outline-secondary text-nowrap" title="Fork the current thread"><i class="fas fa-code-branch"></i> Fork</button>
+                      <button id="copy-chat-url-btn" class="btn btn-sm btn-outline-secondary text-nowrap" title="Copy unique URL for this chat"><i class="fas fa-link"></i></button>
                     </div>
                   </div>
                 </div>
@@ -90,14 +91,19 @@
                     <button id="cancel-btn" type="button" class="btn btn-danger composer-action-btn d-none" title="Stop current run"><i class="fas fa-stop"></i><span>Stop</span></button>
                   </div>
                 </div>
-                <div class="row mt-2 align-items-center">
-                  <div class="col-md-4"><select id="provider-select" class="form-control form-control-sm"></select></div>
-                  <div class="col-md-4"><select id="model-select" class="form-control form-control-sm">
+                <div class="row g-2 mt-2 align-items-center">
+                  <div class="col-md-3"><select id="provider-select" class="form-control form-control-sm"></select></div>
+                  <div class="col-md-3"><select id="model-select" class="form-control form-control-sm">
                     <option value="qwen2.5-coder:latest">qwen2.5-coder:latest</option></select></div>
-                  <div class="col-md-4"><select id="policy-select" class="form-control form-control-sm">
+                  <div class="col-md-3"><select id="policy-select" class="form-control form-control-sm">
                     <option value="auto_edit">auto_edit — safe edits automatic</option>
                     <option value="ask_all">ask_all — confirm everything</option>
                     <option value="full_auto">full_auto — no prompts (use with care)</option>
+                  </select></div>
+                  <div class="col-md-3"><select id="think-select" class="form-control form-control-sm" title="Model thinking / reasoning mode">
+                    <option value="auto">Think: Auto</option>
+                    <option value="on">Think: On</option>
+                    <option value="off">Think: Off (faster, no loops)</option>
                   </select></div>
                 </div>
                 <div class="small text-muted mt-1"><span id="session-title">Thread</span> ·

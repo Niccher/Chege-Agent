@@ -9,12 +9,12 @@ from sqlmodel import Session, select
 
 from chege_agent.agent.approval_engine import ApprovalEngine
 from chege_agent.agent.context import ContextBuilder
-from chege_agent.agent.loop_guard import LoopGuard, StalledExecutionError
+from chege_agent.agent.loop_guard import LoopGuard, StalledExecutionError, ThinkingLoopGuard
 from chege_agent.core.logging import get_logger
 from chege_agent.db.database import get_db_engine
 from chege_agent.db.models import Message, Project, Run, Session as DBSession, ToolCall, utc_now
 from chege_agent.events.manager import get_event_manager
-from chege_agent.providers.base import ModelOptions, Provider
+from chege_agent.providers.base import InternalMessage, ModelOptions, Provider
 from chege_agent.tools import governance
 from chege_agent.tools.base import ToolContext
 from chege_agent.tools.registry import get_tool_registry
@@ -47,6 +47,9 @@ class RunManager:
         # Provider instance actually used per run, so an approval resume reuses
         # the same instance instead of constructing a new (possibly real) one.
         self._providers: Dict[str, Any] = {}
+        # Optional per-run thinking override ('on'/'off'/None), preserved across
+        # approval pauses and ask_user replies.
+        self._think_overrides: Dict[str, bool | None] = {}
         # Tracks runs that modified workspace files (including during continue_run)
         # so Auto-Verify fires reliably across approval pauses.
         self._modified_runs: set[str] = set()
@@ -69,6 +72,7 @@ class RunManager:
                 db.add(run)
                 db.commit()
                 self._providers.pop(run_id, None)
+                self._think_overrides.pop(run_id, None)
                 self._modified_runs.discard(run_id)
                 await self.event_mgr.emit(db, run_id, "run.cancelled", {"run_id": run_id})
                 logger.info(f"Run {run_id} cancelled.")
@@ -84,10 +88,13 @@ class RunManager:
         max_steps: int = 50,
         policy_mode: str = "auto_edit",
         provider_name: str | None = None,
+        think: bool | None = None,
     ) -> None:
         """Launch background run task with optional provider override (MDL-01)."""
         cancel_evt = asyncio.Event()
         self._cancel_events[run_id] = cancel_evt
+        if think is not None:
+            self._think_overrides[run_id] = think
 
         task = asyncio.create_task(
             self._execute_loop(
@@ -99,6 +106,7 @@ class RunManager:
                 policy_mode=policy_mode,
                 cancel_evt=cancel_evt,
                 provider_name=provider_name,
+                think=think,
             )
         )
         self._active_tasks[run_id] = task
@@ -253,6 +261,7 @@ class RunManager:
         policy_mode: str,
         cancel_evt: asyncio.Event,
         provider_name: str | None = None,
+        think: bool | None = None,
     ) -> None:
         from chege_agent.providers.factory import get_provider
         # Reuse the provider chosen at run start (important for approval
@@ -361,14 +370,33 @@ class RunManager:
                     # Clamping between 512 and 2048 guarantees adequate output budget for compact contexts (e.g. 4k)
                     # while preventing excessive reservation from starving input history in large contexts (e.g. 32k+).
                     reserve = max(512, min(2048, settings.default_context_window // 8))
+                    stored_think = self._think_overrides.get(run_id)
+                    effective_think = (
+                        think
+                        if think is not None
+                        else (stored_think if stored_think is not None else settings.ollama_think)
+                    )
+                    eff_temp = settings.default_temperature
+                    eff_top_p = settings.default_top_p
+                    eff_top_k = settings.default_top_k
+                    eff_repeat_penalty = settings.default_repeat_penalty
+                    # Qwen3 / QwQ thinking mode enters repetition loops at greedy/low temperature (0.0-0.2).
+                    # Apply Qwen3's recommended thinking sampling unless thinking is explicitly disabled.
+                    model_lc = (model_name or "").lower()
+                    if effective_think is not False and ("qwen3" in model_lc or "qwq" in model_lc):
+                        if eff_temp < 0.5:
+                            eff_temp = 0.6
+                        eff_top_p = max(eff_top_p, 0.95)
+                        eff_top_k = eff_top_k or 20
+                        eff_repeat_penalty = max(eff_repeat_penalty, 1.15)
                     options = ModelOptions(
                         num_ctx=num_ctx,
-                        temperature=settings.default_temperature,
-                        top_p=settings.default_top_p,
+                        temperature=eff_temp,
+                        top_p=eff_top_p,
                         keep_alive=settings.ollama_keep_alive,
-                        repeat_penalty=settings.default_repeat_penalty,
-                        top_k=settings.default_top_k,
-                        ollama_think=settings.ollama_think,
+                        repeat_penalty=eff_repeat_penalty,
+                        top_k=eff_top_k,
+                        ollama_think=effective_think,
                     )
 
                     ctx_builder = ContextBuilder(
@@ -549,65 +577,128 @@ class RunManager:
 
                         await self.event_mgr.emit(db, run_id, "run.failed", failure_payload)
 
-                    try:
-                        async with asyncio.timeout(remaining):
-                            async for chunk in active_provider.stream_chat(
-                                model=model_name,
-                                messages=assembled,
-                                tools=tool_schemas,
-                                options=options,
-                            ):
-                                if cancel_evt.is_set():
-                                    break
+                    thinking_loop_reason: str | None = None
+                    for attempt in range(2):
+                        thinking_guard = ThinkingLoopGuard()
+                        attempt_messages = assembled
+                        attempt_options = options
+                        if attempt == 1:
+                            # Retry concisely with thinking disabled after a thinking loop was detected.
+                            attempt_options = ModelOptions(
+                                num_ctx=options.num_ctx,
+                                temperature=min(options.temperature, 0.3),
+                                top_p=options.top_p,
+                                keep_alive=options.keep_alive,
+                                repeat_penalty=max(options.repeat_penalty or 1.1, 1.15),
+                                top_k=options.top_k,
+                                ollama_think=False,
+                            )
+                            no_think_suffix = " /no_think" if "qwen3" in model_lc else ""
+                            attempt_messages = list(assembled) + [
+                                InternalMessage(
+                                    role="system",
+                                    content=(
+                                        "Your previous internal reasoning entered a repetitive loop. "
+                                        "Do NOT deliberate further. Emit the exact tool call or concise final answer immediately."
+                                        + no_think_suffix
+                                    ),
+                                )
+                            ]
+                            await self.event_mgr.emit(
+                                db, run_id, "run.phase",
+                                {
+                                    "phase": "model",
+                                    "label": "Thinking loop detected — retrying concisely",
+                                    "step": step + 1,
+                                    "max_steps": max_steps,
+                                },
+                            )
 
-                                if chunk.delta_content:
-                                    now = time.monotonic()
-                                    if first_token_at is None:
-                                        first_token_at = now
-                                    if gen_started is None:
-                                        gen_started = now
-                                    gen_ended = now
-                                    last_phase = "Streaming response"
-                                    accumulated_content.append(chunk.delta_content)
-                                    await self.event_mgr.emit(
-                                        db, run_id, "message.delta", {"content": chunk.delta_content}
-                                    )
+                        thinking_loop_reason = None
+                        try:
+                            async with asyncio.timeout(max(1.0, deadline - time.monotonic())):
+                                async for chunk in active_provider.stream_chat(
+                                    model=model_name,
+                                    messages=attempt_messages,
+                                    tools=tool_schemas,
+                                    options=attempt_options,
+                                ):
+                                    if cancel_evt.is_set():
+                                        break
 
-                                if chunk.delta_thinking:
-                                    now = time.monotonic()
-                                    if first_token_at is None:
-                                        first_token_at = now
-                                    if thinking_started is None:
-                                        thinking_started = now
-                                    thinking_ended = now
-                                    last_phase = "Streaming reasoning"
-                                    accumulated_thinking.append(chunk.delta_thinking)
-                                    await self.event_mgr.emit(
-                                        db, run_id, "thinking.delta", {"thinking": chunk.delta_thinking}
-                                    )
+                                    if chunk.delta_content:
+                                        now = time.monotonic()
+                                        if first_token_at is None:
+                                            first_token_at = now
+                                        if thinking_started is not None and (thinking_ended is None or thinking_ended <= thinking_started):
+                                            thinking_ended = now
+                                        if gen_started is None:
+                                            gen_started = now
+                                        gen_ended = now
+                                        last_phase = "Streaming response"
+                                        accumulated_content.append(chunk.delta_content)
+                                        await self.event_mgr.emit(
+                                            db, run_id, "message.delta", {"content": chunk.delta_content}
+                                        )
 
-                                if chunk.prompt_tokens:
-                                    prompt_tokens = max(prompt_tokens, int(chunk.prompt_tokens))
-                                if chunk.completion_tokens:
-                                    completion_tokens = max(completion_tokens, int(chunk.completion_tokens))
+                                    if chunk.delta_thinking:
+                                        now = time.monotonic()
+                                        if first_token_at is None:
+                                            first_token_at = now
+                                        if thinking_started is None:
+                                            thinking_started = now
+                                        thinking_ended = now
+                                        last_phase = "Streaming reasoning"
+                                        accumulated_thinking.append(chunk.delta_thinking)
+                                        await self.event_mgr.emit(
+                                            db, run_id, "thinking.delta", {"thinking": chunk.delta_thinking}
+                                        )
+                                        if attempt == 0:
+                                            loop_hit = thinking_guard.feed(
+                                                chunk.delta_thinking,
+                                                elapsed_seconds=now - thinking_started,
+                                            )
+                                            if loop_hit:
+                                                thinking_loop_reason = loop_hit
+                                                logger.warning(
+                                                    f"Run {run_id} step {step + 1}: {loop_hit}; interrupting thinking and retrying concisely."
+                                                )
+                                                break
 
-                                if chunk.tool_calls:
-                                    now = time.monotonic()
-                                    if first_token_at is None:
-                                        first_token_at = now
-                                    if gen_started is None:
-                                        gen_started = now
-                                    gen_ended = now
-                                    last_phase = "Receiving tool calls"
-                                    streamed_tool_calls.extend(chunk.tool_calls)
-                    except TimeoutError as e:
-                        logger.warning(f"Run {run_id} timed out ({provider_label}/{model_name}) [{type(e).__name__}]: {e}")
-                        await _record_failure(e, is_run_timeout=True)
-                        return
-                    except Exception as e:
-                        logger.error(f"Provider inference failed ({provider_label}/{model_name}) [{type(e).__name__}]: {e}")
-                        await _record_failure(e, is_run_timeout=False)
-                        return
+                                    if chunk.prompt_tokens:
+                                        prompt_tokens = max(prompt_tokens, int(chunk.prompt_tokens))
+                                    if chunk.completion_tokens:
+                                        completion_tokens = max(completion_tokens, int(chunk.completion_tokens))
+
+                                    if chunk.tool_calls:
+                                        now = time.monotonic()
+                                        if first_token_at is None:
+                                            first_token_at = now
+                                        if thinking_started is not None and (thinking_ended is None or thinking_ended <= thinking_started):
+                                            thinking_ended = now
+                                        if gen_started is None:
+                                            gen_started = now
+                                        gen_ended = now
+                                        last_phase = "Receiving tool calls"
+                                        streamed_tool_calls.extend(chunk.tool_calls)
+                        except TimeoutError as e:
+                            logger.warning(f"Run {run_id} timed out ({provider_label}/{model_name}) [{type(e).__name__}]: {e}")
+                            await _record_failure(e, is_run_timeout=True)
+                            return
+                        except Exception as e:
+                            logger.error(f"Provider inference failed ({provider_label}/{model_name}) [{type(e).__name__}]: {e}")
+                            await _record_failure(e, is_run_timeout=False)
+                            return
+
+                        if thinking_loop_reason and attempt == 0 and not cancel_evt.is_set() and not streamed_tool_calls and not accumulated_content:
+                            accumulated_thinking.append(
+                                f"\n\n[Thinking interrupted: {thinking_loop_reason} — retried concisely]"
+                            )
+                            continue
+                        break
+
+                    if thinking_started is not None and (thinking_ended is None or thinking_ended <= thinking_started):
+                        thinking_ended = time.monotonic()
 
                     await self.event_mgr.emit(
                         db, run_id, "run.phase",
@@ -679,8 +770,8 @@ class RunManager:
                             else int((time.monotonic() - run_started) * 1000)
                         )
                         step_thinking_ms = (
-                            max(0, int((thinking_ended - thinking_started) * 1000))
-                            if thinking_started is not None and thinking_ended is not None
+                            max(1, int((thinking_ended - thinking_started) * 1000))
+                            if thinking_started is not None and thinking_ended is not None and full_thinking
                             else 0
                         )
                         total_thinking_ms += step_thinking_ms
@@ -719,8 +810,8 @@ class RunManager:
 
                     # Record assistant message with proposed tool calls
                     step_thinking_ms = (
-                        max(0, int((thinking_ended - thinking_started) * 1000))
-                        if thinking_started is not None and thinking_ended is not None
+                        max(1, int((thinking_ended - thinking_started) * 1000))
+                        if thinking_started is not None and thinking_ended is not None and full_thinking
                         else 0
                     )
                     total_thinking_ms += step_thinking_ms
@@ -1071,6 +1162,7 @@ class RunManager:
                         self._modified_runs.discard(run_id)
             except Exception:
                 self._providers.pop(run_id, None)
+                self._think_overrides.pop(run_id, None)
                 self._modified_runs.discard(run_id)
 
     async def continue_run(

@@ -78,6 +78,7 @@ class StartRunRequest(BaseModel):
     provider: str | None = Field(default=None, description="Optional provider override ('llama_cpp' or 'ollama')")
     policy_mode: str = Field(default="auto_edit", description="ask_all | auto_edit | full_auto")
     max_steps: int | None = Field(default=None, description="Override the configured max steps for this run")
+    think: bool | None = Field(default=None, description="Optional thinking mode override (true, false, or null for provider default)")
 
 
 class ApprovalActionItem(BaseModel):
@@ -169,6 +170,7 @@ async def start_run(
             max_steps=max_steps,
             policy_mode=request.policy_mode,
             provider_name=request.provider,
+            think=request.think,
         )
     except Exception as exc:
         # Never leave an orphan row claiming to be running.
