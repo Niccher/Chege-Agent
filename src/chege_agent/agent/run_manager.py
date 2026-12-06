@@ -267,8 +267,7 @@ class RunManager:
         run_started = time.monotonic()
         prompt_tokens = 0
         completion_tokens = 0
-        thinking_started = None
-        thinking_ended = None
+        total_thinking_ms = 0
 
         try:
             with Session(engine, expire_on_commit=False) as db:
@@ -434,6 +433,8 @@ class RunManager:
                     )
 
                     step_started = time.monotonic()
+                    thinking_started: float | None = None
+                    thinking_ended: float | None = None
                     first_token_at: float | None = None
                     gen_started: float | None = None
                     gen_ended: float | None = None
@@ -677,16 +678,17 @@ class RunManager:
                             if run is not None
                             else int((time.monotonic() - run_started) * 1000)
                         )
-                        thinking_ms = (
-                            int((thinking_ended - thinking_started) * 1000)
+                        step_thinking_ms = (
+                            max(0, int((thinking_ended - thinking_started) * 1000))
                             if thinking_started is not None and thinking_ended is not None
                             else 0
                         )
+                        total_thinking_ms += step_thinking_ms
                         metrics = {
                             "run_id": run_id,
                             "model": model_name,
                             "duration_ms": elapsed_ms,
-                            "thinking_ms": thinking_ms,
+                            "thinking_ms": total_thinking_ms,
                             "prompt_tokens": prompt_tokens,
                             "completion_tokens": completion_tokens,
                             "total_tokens": prompt_tokens + completion_tokens,
@@ -696,7 +698,7 @@ class RunManager:
                             role="assistant",
                             content=full_content,
                             thinking=full_thinking if full_thinking else None,
-                            thinking_ms=thinking_ms or None,
+                            thinking_ms=step_thinking_ms or None,
                             metrics_json=json.dumps(metrics),
                         )
                         db.add(assistant_msg)
@@ -717,10 +719,11 @@ class RunManager:
 
                     # Record assistant message with proposed tool calls
                     step_thinking_ms = (
-                        int((thinking_ended - thinking_started) * 1000)
+                        max(0, int((thinking_ended - thinking_started) * 1000))
                         if thinking_started is not None and thinking_ended is not None
                         else 0
                     )
+                    total_thinking_ms += step_thinking_ms
                     assistant_msg = Message(
                         session_id=session_id,
                         role="assistant",
@@ -1025,11 +1028,7 @@ class RunManager:
                             "run_id": run_id,
                             "model": model_name,
                             "duration_ms": elapsed_ms,
-                            "thinking_ms": (
-                                int((thinking_ended - thinking_started) * 1000)
-                                if thinking_started is not None and thinking_ended is not None
-                                else 0
-                            ),
+                            "thinking_ms": total_thinking_ms,
                             "prompt_tokens": prompt_tokens,
                             "completion_tokens": completion_tokens,
                             "total_tokens": prompt_tokens + completion_tokens,

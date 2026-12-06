@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 from sqlmodel import SQLModel, Session, create_engine, select
 
 from chege_agent.core.config import get_settings
-from chege_agent.db.models import Message, Project, Run, Session as DBSession
+from chege_agent.db.models import Message, Project, Run, Session as DBSession, ToolGrant, ToolSetting
 from chege_agent.main import create_app
 
 
@@ -72,16 +72,22 @@ def test_reset_app_cleans_db_and_workspaces_and_respects_optional_flags(tmp_path
         db.commit()
         db.refresh(sess)
         db.add(Message(session_id=sess.id, role="user", content="hi"))
-        db.add(Run(session_id=sess.id, model="m", status="completed"))
+        completed_run = Run(session_id=sess.id, model="m", status="completed")
+        db.add(completed_run)
+        db.commit()
+        db.refresh(completed_run)
+        db.add(ToolGrant(run_id=completed_run.id, tool_name="run_command", scope="run"))
+        db.add(ToolSetting(tool_name="web_search", enabled=False))
         db.commit()
 
-    # 1. Default clean preserves settings.json and logs
+    # 1. Default clean removes ToolGrant rows, preserves settings.json, ToolSetting, and logs
     r = client.post("/api/v1/settings/reset", json={"confirm": "RESET"})
     assert r.status_code == 200
     d = r.json()["deleted"]
     assert d["projects"] == 1
     assert d["sessions"] == 1
     assert d["runs"] == 1
+    assert d["tool_grants"] == 1
     assert d["messages"] == 1
     assert d["workspaces"] == 1
     assert not proj_dir.exists()
@@ -91,14 +97,19 @@ def test_reset_app_cleans_db_and_workspaces_and_respects_optional_flags(tmp_path
     with Session(engine) as db:
         assert db.exec(select(Project)).all() == []
         assert db.exec(select(DBSession)).all() == []
+        assert db.exec(select(ToolGrant)).all() == []
+        assert len(db.exec(select(ToolSetting)).all()) == 1
 
-    # 2. Full clean with reset_settings + clear_logs removes them too
+    # 2. Full clean with reset_settings + clear_logs removes settings.json, ToolSetting, and logs
     r2 = client.post(
         "/api/v1/settings/reset",
         json={"confirm": "RESET", "reset_settings": True, "clear_logs": True},
     )
     assert r2.status_code == 200
     assert r2.json()["deleted"]["settings_cleared"] is True
+    assert r2.json()["deleted"]["tool_settings_cleared"] == 1
     assert r2.json()["deleted"]["logs_cleared"] == 1
     assert not settings_file.exists()
     assert not log_file.exists()
+    with Session(engine) as db:
+        assert db.exec(select(ToolSetting)).all() == []

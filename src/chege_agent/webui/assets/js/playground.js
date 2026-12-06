@@ -1483,8 +1483,9 @@
       setStatus(status === 'awaiting_approval' ? 'Awaiting approval' : 'Running (resumed)', 'warn');
       setPhase('Reconnecting to live run…', true);
       showWaitingBubble('Reconnecting to active run…');
-      // Replay from 0 if local reasoning is empty so mid-run reload restores the thinking trace.
-      const replayFrom = state.reasoning ? state.lastSeq : 0;
+      // Replay from 0 only on Step 1 when no tool outputs or reasoning are already rendered.
+      const hasSavedTools = state.messages.some((m) => m.role === 'tool');
+      const replayFrom = (!state.reasoning && !hasSavedTools) ? 0 : state.lastSeq;
       openStream(replayFrom);
       return true;
     } catch (_) { clearResume(); return false; }

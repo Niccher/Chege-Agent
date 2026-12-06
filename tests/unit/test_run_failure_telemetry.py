@@ -180,3 +180,54 @@ def test_context_builder_skips_empty_failure_only_assistant_messages(tmp_path: P
     assembled = cb.assemble_messages(history, cb.build_system_prompt())
     roles = [m.role for m in assembled]
     assert roles == ["system", "user", "user"]
+
+
+@pytest.mark.asyncio
+async def test_multi_step_thinking_ms_is_isolated_per_step(tmp_path: Path, monkeypatch):
+    engine, session_id, run_id = _setup_run(tmp_path, monkeypatch)
+
+    class _TwoStepProvider(Provider):
+        def __init__(self):
+            self.turn = 0
+
+        async def list_models(self):
+            return []
+
+        async def stream_chat(self, model, messages, tools, options):
+            self.turn += 1
+            if self.turn == 1:
+                yield ChatChunk(delta_thinking="Step 1 thinking...")
+                await asyncio.sleep(0.06)
+                yield ChatChunk(
+                    delta_thinking=" done.",
+                    tool_calls=[{"id": "tc_1", "function": {"name": "list_files", "arguments": {}}}],
+                )
+            else:
+                # Step 2 emits NO thinking at all — must NOT inherit Step 1's thinking_ms
+                await asyncio.sleep(0.05)
+                yield ChatChunk(delta_content="Listed files successfully.")
+
+    provider = _TwoStepProvider()
+    monkeypatch.setattr("chege_agent.providers.factory.get_provider", lambda name=None: provider)
+    rm = RunManager(provider=provider, sandbox_factory=lambda root, slug: LocalSandbox(root))
+    await rm._execute_loop(
+        run_id=run_id,
+        session_id=session_id,
+        user_prompt="list files",
+        model_name="qwen3:4b",
+        max_steps=5,
+        policy_mode="auto_edit",
+        cancel_evt=asyncio.Event(),
+        provider_name="ollama",
+    )
+
+    with Session(engine) as db:
+        msgs = db.exec(
+            select(Message)
+            .where(Message.session_id == session_id, Message.role == "assistant")
+            .order_by(Message.created_at.asc())
+        ).all()
+        assert len(msgs) == 2
+        assert (msgs[0].thinking_ms or 0) >= 40
+        # Step 2 had no thinking -> thinking_ms must be None (not inflated by Step 1)
+        assert msgs[1].thinking_ms is None

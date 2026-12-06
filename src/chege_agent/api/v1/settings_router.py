@@ -348,6 +348,8 @@ async def reset_app(
         Run,
         Session as ThreadSession,
         ToolCall,
+        ToolGrant,
+        ToolSetting,
     )
     from chege_agent.security.paths import resolve_in
 
@@ -361,11 +363,13 @@ async def reset_app(
         "messages": 0,
         "events": 0,
         "tool_calls": 0,
+        "tool_grants": 0,
         "checkpoints": 0,
         "policies": 0,
         "workspaces": 0,
         "sandbox_containers": 0,
         "settings_cleared": False,
+        "tool_settings_cleared": 0,
         "mcp_cleared": False,
         "logs_cleared": 0,
     }
@@ -381,6 +385,7 @@ async def reset_app(
         for key, model_cls in (
             ("events", Event),
             ("tool_calls", ToolCall),
+            ("tool_grants", ToolGrant),
             ("checkpoints", Checkpoint),
             ("runs", Run),
             ("messages", Message),
@@ -393,6 +398,11 @@ async def reset_app(
             if key in deleted:
                 deleted[key] = len(rows)
             for row in rows:
+                db.delete(row)
+        if request.reset_settings:
+            ts_rows = db.exec(select(ToolSetting)).all()
+            deleted["tool_settings_cleared"] = len(ts_rows)
+            for row in ts_rows:
                 db.delete(row)
         db.commit()
 
