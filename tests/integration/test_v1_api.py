@@ -1,7 +1,7 @@
 import pytest
 from httpx import ASGITransport, AsyncClient
-from backend.app.core.config import Settings, get_settings
-from backend.app.main import create_app
+from chege_agent.core.config import Settings, get_settings
+from chege_agent.main import create_app
 
 
 @pytest.fixture
@@ -168,7 +168,7 @@ async def test_provider_catalog_has_unique_cloud_endpoints(app):
 
 @pytest.mark.asyncio
 async def test_provider_profile_saves_and_masks_token(app, tmp_path, monkeypatch):
-    from backend.app.providers.factory import get_provider
+    from chege_agent.providers.factory import get_provider
 
     settings = get_settings()
     monkeypatch.setattr(settings, "data_dir", tmp_path / "data")
@@ -216,7 +216,7 @@ async def test_provider_profile_saves_and_masks_token(app, tmp_path, monkeypatch
 @pytest.mark.asyncio
 async def test_provider_test_runs_end_to_end_checks(app, monkeypatch):
     """The diagnostics endpoint reports endpoint, token, models and chat checks."""
-    from backend.app.api.v1 import providers as providers_module
+    from chege_agent.api.v1 import providers as providers_module
 
     async def fake_models(base_url, api_key):
         assert base_url == "https://api.deepseek.com/v1"
@@ -268,7 +268,7 @@ async def test_provider_test_reports_missing_token(app, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_provider_token_test_returns_models_on_valid_token(app, monkeypatch):
-    from backend.app.api.v1 import providers as providers_module
+    from chege_agent.api.v1 import providers as providers_module
 
     async def fake_models(base_url, api_key):
         return {
@@ -296,7 +296,7 @@ async def test_provider_token_test_returns_models_on_valid_token(app, monkeypatc
 
 @pytest.mark.asyncio
 async def test_provider_token_test_rejects_bad_token(app, monkeypatch):
-    from backend.app.api.v1 import providers as providers_module
+    from chege_agent.api.v1 import providers as providers_module
 
     async def fake_models(base_url, api_key):
         return {"status": "error", "message": "Token was rejected.", "http_status": 401}
@@ -326,7 +326,7 @@ async def test_provider_token_test_rejects_bad_token(app, monkeypatch):
 @pytest.mark.asyncio
 async def test_provider_token_test_falls_back_to_chat(app, monkeypatch):
     """Vendors without an OpenAI-style /models endpoint still validate via chat."""
-    from backend.app.api.v1 import providers as providers_module
+    from chege_agent.api.v1 import providers as providers_module
 
     async def fake_models(base_url, api_key):
         return {"status": "warning", "message": "/models returned HTTP 404.", "http_status": 404}

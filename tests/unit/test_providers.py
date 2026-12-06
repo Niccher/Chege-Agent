@@ -1,10 +1,10 @@
 import pytest
 from unittest.mock import AsyncMock, patch
-from backend.app.core.config import Settings
-from backend.app.providers.factory import get_provider
-from backend.app.providers.llama_cpp import LlamaCppProvider
-from backend.app.providers.ollama import OllamaProvider
-from backend.app.providers.openai_compat import OpenAICompatProvider
+from chege_agent.core.config import Settings
+from chege_agent.providers.factory import get_provider
+from chege_agent.providers.llama_cpp import LlamaCppProvider
+from chege_agent.providers.ollama import OllamaProvider
+from chege_agent.providers.openai_compat import OpenAICompatProvider
 
 
 def test_provider_factory_default():

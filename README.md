@@ -90,7 +90,7 @@ bash scripts/deploy.sh logs chege-agent   # follow logs
 bash scripts/deploy.sh stop               # stop, keep data
 ```
 
-With no flags, the stack uses SQLite at `./data/chege.db` and the llama.cpp provider on host `:8080` (started automatically from the precompiled binary). `--with-postgres` uses `docker-compose.postgres.yml`, a named volume and a healthcheck; the database is reachable only inside `chege-net`.
+With no flags, the stack uses SQLite at `./var/data/chege.db` and the llama.cpp provider on host `:8080` (started automatically from the precompiled binary). `--with-postgres` uses `docker/compose.postgres.yml`, a named volume and a healthcheck; the database is reachable only inside `chege-net`.
 
 ### Deploying alongside existing apps
 
@@ -101,7 +101,7 @@ If this machine already runs other Docker stacks (or an older Chege stack in the
 bash scripts/deploy.sh --isolated
 ```
 
-This uses `docker-compose.isolated.yml` and `COMPOSE_PROJECT_NAME=chege-agent-local`, recreating **only** `chege-agent-local-web` on a private network (`chege-agent-local_chege-net`). It never passes `--remove-orphans`, so existing containers are not stopped, recreated, or removed. On this machine the app is at `http://127.0.0.1:8001/`.
+This uses `docker/compose.isolated.yml` and `COMPOSE_PROJECT_NAME=chege-agent-local`, recreating **only** `chege-agent-local-web` on a private network (`chege-agent-local_chege-net`). It never passes `--remove-orphans`, so existing containers are not stopped, recreated, or removed.
 
 ### Docker resource names
 

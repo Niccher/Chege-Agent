@@ -1,5 +1,5 @@
 import pytest
-from backend.app.agent.loop_guard import LoopGuard, StalledExecutionError
+from chege_agent.agent.loop_guard import LoopGuard, StalledExecutionError
 
 
 def test_loop_guard_warning_at_three_repeats():

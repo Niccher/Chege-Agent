@@ -5,14 +5,14 @@ import subprocess
 import pytest
 from sqlmodel import SQLModel, Session, create_engine, select
 
-from backend.app.agent.checkpoints import CheckpointManager
-from backend.app.agent.context import ContextBuilder
-from backend.app.db.models import Message, Project, Run, Session as DBSession, ToolCall, ToolGrant
-from backend.app.events.manager import EventManager
-from backend.app.sandbox.local import LocalSandbox
-from backend.app.tools import governance
-from backend.app.tools.base import ToolContext
-from backend.app.tools.file_tools import ReadFileInput, ReadFileTool
+from chege_agent.agent.checkpoints import CheckpointManager
+from chege_agent.agent.context import ContextBuilder
+from chege_agent.db.models import Message, Project, Run, Session as DBSession, ToolCall, ToolGrant
+from chege_agent.events.manager import EventManager
+from chege_agent.sandbox.local import LocalSandbox
+from chege_agent.tools import governance
+from chege_agent.tools.base import ToolContext
+from chege_agent.tools.file_tools import ReadFileInput, ReadFileTool
 
 
 def _make_db(tmp_path: Path):

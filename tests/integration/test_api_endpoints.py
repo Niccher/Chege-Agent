@@ -2,8 +2,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from sqlmodel import Session, SQLModel, create_engine
-from backend.app.core.config import get_settings
-from backend.app.main import create_app
+from chege_agent.core.config import get_settings
+from chege_agent.main import create_app
 
 
 @pytest.fixture
@@ -12,7 +12,7 @@ def test_client(tmp_path: Path, monkeypatch):
     engine = create_engine(f"sqlite:///{test_db_path}", connect_args={"check_same_thread": False})
     SQLModel.metadata.create_all(engine)
 
-    from backend.app.db.database import get_db_session
+    from chege_agent.db.database import get_db_session
     def override_get_db():
         with Session(engine, expire_on_commit=False) as session:
             yield session

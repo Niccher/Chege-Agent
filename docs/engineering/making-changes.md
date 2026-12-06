@@ -8,19 +8,19 @@ This guide explains how to add new features, agent tools, and LLM providers safe
 
 | If you want to... | Touch |
 |---|---|
-| **Add a new Agent Tool** | Create class in `backend/app/tools/`, register in `backend/app/tools/registry.py`, add unit tests in `tests/unit/test_tools.py`. |
-| **Add an LLM Provider** | Implement adapter in `backend/app/providers/`, extend provider factory in `backend/app/api/runs_router.py`. |
-| **Add an API Endpoint** | Create/edit router in `backend/app/api/`, register in `backend/app/main.py`, update `docs/api/contract.md`. |
-| **Add a Database Column** | Update SQLModel class in `backend/app/db/models.py`, verify SQLite initialization. |
-| **Modify Sandbox Policy** | Update policy logic in `backend/app/agent/approval_engine.py` or sandbox runners in `backend/app/sandbox/`. |
+| **Add a new Agent Tool** | Create class in `src/chege_agent/tools/`, register in `src/chege_agent/tools/registry.py`, add unit tests in `tests/unit/test_tools.py`. |
+| **Add an LLM Provider** | Implement adapter in `src/chege_agent/providers/`, extend provider factory in `src/chege_agent/api/v1/runs_router.py`. |
+| **Add an API Endpoint** | Create/edit router in `src/chege_agent/api/`, register in `src/chege_agent/main.py`, update `docs/api/contract.md`. |
+| **Add a Database Column** | Update SQLModel class in `src/chege_agent/db/models.py`, verify SQLite initialization. |
+| **Modify Sandbox Policy** | Update policy logic in `src/chege_agent/agent/approval_engine.py` or sandbox runners in `src/chege_agent/sandbox/`. |
 
 ---
 
 ## 2. Recipe: Adding a New Agent Tool
 
-1. Create a tool class inheriting from `BaseTool` (e.g., in `backend/app/tools/custom_tools.py`):
+1. Create a tool class inheriting from `BaseTool` (e.g., in `src/chege_agent/tools/custom_tools.py`):
    ```python
-   from backend.app.tools.base import BaseTool, ToolResult
+   from chege_agent.tools.base import BaseTool, ToolResult
 
    class FormatCodeTool(BaseTool):
        name = "format_code"
@@ -43,7 +43,7 @@ This guide explains how to add new features, agent tools, and LLM providers safe
            return ToolResult(output=result.stdout, success=(result.exit_code == 0))
    ```
 
-2. Register the tool in `backend/app/tools/registry.py`:
+2. Register the tool in `src/chege_agent/tools/registry.py`:
    ```python
    registry.register(FormatCodeTool())
    ```

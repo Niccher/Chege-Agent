@@ -4,9 +4,9 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlmodel import Session, SQLModel, create_engine, select
 
-from backend.app.core.config import get_settings
-from backend.app.db.database import get_db_session
-from backend.app.db.models import (
+from chege_agent.core.config import get_settings
+from chege_agent.db.database import get_db_session
+from chege_agent.db.models import (
     Checkpoint,
     Event,
     Message,
@@ -16,7 +16,7 @@ from backend.app.db.models import (
     ToolCall,
     ToolGrant,
 )
-from backend.app.main import create_app
+from chege_agent.main import create_app
 
 
 @pytest.fixture

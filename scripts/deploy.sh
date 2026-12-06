@@ -126,21 +126,21 @@ detect_compose() {
 compose() {
     detect_compose
     if [ "$DEV_MODE" = true ]; then
-        "${COMPOSE_CMD[@]}" -f docker-compose.dev.yml "$@"
+        "${COMPOSE_CMD[@]}" -f docker/compose.dev.yml "$@"
     elif [ "$ISOLATED" = true ] && [ "$WITH_POSTGRES" = true ]; then
         # Isolated project + internal Postgres: both overlays must be applied.
         COMPOSE_PROJECT_NAME="${CHEGE_LOCAL_PROJECT:-chege-agent-local}" \
         CHEGE_POSTGRES_CONTAINER_NAME=chege-agent-local-postgres \
         CHEGE_POSTGRES_VOLUME_NAME=chege-agent-local-postgres-data \
-            "${COMPOSE_CMD[@]}" -f docker-compose.yml -f docker-compose.postgres.yml \
-            -f docker-compose.isolated.yml "$@"
+            "${COMPOSE_CMD[@]}" -f docker-compose.yml -f docker/compose.postgres.yml \
+            -f docker/compose.isolated.yml "$@"
     elif [ "$ISOLATED" = true ]; then
         # Separate project + unique container names: never touches an existing
         # stack that happens to use the legacy `chegeagent` project name.
         COMPOSE_PROJECT_NAME="${CHEGE_LOCAL_PROJECT:-chege-agent-local}" \
-            "${COMPOSE_CMD[@]}" -f docker-compose.yml -f docker-compose.isolated.yml "$@"
+            "${COMPOSE_CMD[@]}" -f docker-compose.yml -f docker/compose.isolated.yml "$@"
     elif [ "$WITH_POSTGRES" = true ]; then
-        "${COMPOSE_CMD[@]}" -f docker-compose.yml -f docker-compose.postgres.yml "$@"
+        "${COMPOSE_CMD[@]}" -f docker-compose.yml -f docker/compose.postgres.yml "$@"
     else
         "${COMPOSE_CMD[@]}" -f docker-compose.yml "$@"
     fi
@@ -225,7 +225,7 @@ sync_env() {
 
     set_env "CHEGE_HOST" "$host"
     set_env "CHEGE_PORT" "$(get_env CHEGE_PORT 8000)"
-    set_env "CHEGE_HOST_WORKDIR" "$PWD/workdir"
+    set_env "CHEGE_HOST_WORKDIR" "$PWD/var/workdir"
     set_env "DEPLOY_POSTGRES" "$WITH_POSTGRES"
     set_env "DEPLOY_LLAMACPP" "$WITH_LLAMACPP"
     set_env "DEPLOY_OLLAMA" "$WITH_OLLAMA"
@@ -279,19 +279,19 @@ fix_runtime_ownership() {
     # Run as root in a short-lived container so no host sudo is required.
     docker run --rm --user root -v "$PWD:/work" -w /work \
         --entrypoint chown python:3.12-slim \
-        -R 10001:10001 /work/data /work/workdir /work/logs \
-        || err "Could not fix ownership of data/, workdir/ and logs/."
+        -R 10001:10001 /work/var/data /work/var/workdir /work/var/logs \
+        || err "Could not fix ownership of var/data, var/workdir and var/logs."
 }
 
 prepare() {
     section "3. Preparing directories and compose files"
-    mkdir -p data workdir logs
+    mkdir -p var/data var/workdir var/logs
     fix_runtime_ownership
-    if [ "$WITH_POSTGRES" = true ] && [ ! -f docker-compose.postgres.yml ]; then
-        err "docker-compose.postgres.yml is missing."
+    if [ "$WITH_POSTGRES" = true ] && [ ! -f docker/compose.postgres.yml ]; then
+        err "docker/compose.postgres.yml is missing."
     fi
-    if [ "$ISOLATED" = true ] && [ ! -f docker-compose.isolated.yml ]; then
-        err "docker-compose.isolated.yml is missing (required for --isolated)."
+    if [ "$ISOLATED" = true ] && [ ! -f docker/compose.isolated.yml ]; then
+        err "docker/compose.isolated.yml is missing (required for --isolated)."
     fi
     compose config -q || err "Compose configuration is invalid."
     log "Compose configuration validated"
@@ -321,9 +321,9 @@ launch() {
 
     if [ "$LOCAL_SANDBOX" != true ]; then
         local sandbox_image; sandbox_image=$(get_env CHEGE_DEFAULT_SANDBOX_IMAGE chege-agent-sandbox-polyglot:latest)
-        [ -f sandbox/Dockerfile ] || err "sandbox/Dockerfile is missing but the Docker sandbox backend is enabled."
+        [ -f docker/sandbox.Dockerfile ] || err "docker/sandbox.Dockerfile is missing but the Docker sandbox backend is enabled."
         log "Building per-project sandbox image: ${sandbox_image}"
-        docker build -f sandbox/Dockerfile -t "$sandbox_image" sandbox \
+        docker build -f docker/sandbox.Dockerfile -t "$sandbox_image" docker \
             || err "Failed to build the sandbox image."
     fi
 

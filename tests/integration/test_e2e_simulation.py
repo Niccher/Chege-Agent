@@ -3,12 +3,12 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 from sqlmodel import Session, SQLModel, create_engine
 
-from backend.app.core.config import get_settings
-from backend.app.db.database import get_db_session
-from backend.app.main import create_app
-from backend.app.providers.base import ChatChunk, Provider
-from backend.app.agent.run_manager import RunManager
-from backend.app.sandbox.local import LocalSandbox
+from chege_agent.core.config import get_settings
+from chege_agent.db.database import get_db_session
+from chege_agent.main import create_app
+from chege_agent.providers.base import ChatChunk, Provider
+from chege_agent.agent.run_manager import RunManager
+from chege_agent.sandbox.local import LocalSandbox
 
 
 class ScriptedE2EProvider(Provider):
@@ -74,8 +74,8 @@ def test_full_lifecycle_end_to_end(tmp_path: Path, monkeypatch):
     engine = create_engine(f"sqlite:///{test_db}", connect_args={"check_same_thread": False})
     SQLModel.metadata.create_all(engine)
 
-    import backend.app.db.database as db_mod
-    import backend.app.agent.run_manager as rm_mod
+    import chege_agent.db.database as db_mod
+    import chege_agent.agent.run_manager as rm_mod
     monkeypatch.setattr(db_mod, "get_db_engine", lambda: engine)
     monkeypatch.setattr(rm_mod, "get_db_engine", lambda: engine)
 
@@ -94,11 +94,11 @@ def test_full_lifecycle_end_to_end(tmp_path: Path, monkeypatch):
     sandbox_factory = lambda root, slug: LocalSandbox(root)
     run_mgr = RunManager(provider=scripted_provider, sandbox_factory=sandbox_factory)
 
-    from backend.app.api import runs_router
+    from chege_agent.api.v1.runs_router import get_run_manager
 
     app = create_app()
     app.dependency_overrides[get_db_session] = override_get_db
-    app.dependency_overrides[runs_router.get_run_manager] = lambda: run_mgr
+    app.dependency_overrides[get_run_manager] = lambda: run_mgr
 
     with TestClient(app) as client:
         # 1. Create project

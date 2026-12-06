@@ -48,7 +48,7 @@ This directory documents the architecture, contracts and operations of **Chege A
 ## Quick technology reference
 
 - **Runtime:** Python 3.12 / FastAPI / Uvicorn
-- **Database:** SQLite (`./data/chege.db`) by default; optional internal Postgres 16
+- **Database:** SQLite (`./var/var/data/chege.db`) by default; optional internal Postgres 16
 - **LLM clients:** llama.cpp (default), Ollama, OpenAI-compatible REST
 - **UI:** AdminLTE 4 + Bootstrap 5.3, vanilla JS, marked/DOMPurify, highlight.js, diff2html — all vendored locally
 - **API:** `/api/v1/*` REST + Server-Sent Events with `?after=<seq>` replay

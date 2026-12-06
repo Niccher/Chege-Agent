@@ -115,7 +115,7 @@ Persistent host directories:
 - `./logs` — structured logs.
 
 Backups: stop the stack and copy `./data` for SQLite; for Postgres use
-`docker compose -f docker-compose.yml -f docker-compose.postgres.yml exec postgres pg_dump -U chege chege > backup.sql`.
+`docker compose -f docker-compose.yml -f docker/compose.postgres.yml exec postgres pg_dump -U chege chege > backup.sql`.
 
 ---
 

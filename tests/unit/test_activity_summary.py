@@ -1,4 +1,4 @@
-from backend.app.api.activity_router import summarize_tool_call
+from chege_agent.api.v1.activity_router import summarize_tool_call
 
 
 def test_file_tool_summaries_include_paths():

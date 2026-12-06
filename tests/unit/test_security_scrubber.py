@@ -1,4 +1,4 @@
-from backend.app.security.scrubber import scrub_secrets
+from chege_agent.security.scrubber import scrub_secrets
 
 
 def test_scrub_aws_key():
@@ -39,7 +39,7 @@ def test_clean_text_remains_unchanged():
 
 
 def test_scrub_cloud_provider_keys_and_env_secrets():
-    from backend.app.security.scrubber import scrub_object
+    from chege_agent.security.scrubber import scrub_object
 
     samples = [
         ("AIzaSyD-1234567890abcdefghijklmnopqrstu", "[REDACTED_GOOGLE_KEY]"),

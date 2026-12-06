@@ -21,7 +21,7 @@ services:
 
   chege-agent:
     build: .
-    image: chege-agent-web:0.2.0
+    image: chege-agent-web:0.2.1
     container_name: chege-agent-web
     ports:
       # Loopback only — the app has no authentication by design.
@@ -69,9 +69,9 @@ services:
       - CHEGE_PROVIDER_TIMEOUT_SECONDS=${CHEGE_PROVIDER_TIMEOUT_SECONDS:-120}
     volumes:
       # Persistent application data and workspace directories
-      - ./data:/app/data
-      - ./workdir:/app/workdir
-      - ./logs:/app/logs
+      - ./var/data:/app/data
+      - ./var/workdir:/app/workdir
+      - ./var/logs:/app/logs
     depends_on:
       - docker-socket-proxy
     restart: unless-stopped

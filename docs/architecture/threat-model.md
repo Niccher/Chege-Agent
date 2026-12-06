@@ -65,7 +65,7 @@ chege-agent-docker-proxy:
 
 1. **`docker` (read-only production default)**:
    - The agent talks to the proxy at `tcp://docker-socket-proxy:2375` using the Docker SDK.
-   - Each project workspace is bind-mounted into a container built from `sandbox/Dockerfile`, with `--network none`, UID `10001`, all capabilities dropped, a read-only root filesystem, tmpfs `/tmp`, and PID/memory/CPU limits.
+   - Each project workspace is bind-mounted into a container built from `docker/sandbox.Dockerfile`, with `--network none`, UID `10001`, all capabilities dropped, a read-only root filesystem, tmpfs `/tmp`, and PID/memory/CPU limits.
    - If the proxy or image is unavailable the run fails loudly. There is no silent local fallback.
 2. **`local` (explicit opt-in)**:
    - Executes commands directly with path constraints and process tracking.

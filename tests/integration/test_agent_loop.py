@@ -5,10 +5,10 @@ from typing import AsyncIterator
 import pytest
 from sqlmodel import Session, SQLModel, create_engine, select
 
-from backend.app.agent.run_manager import RunManager
-from backend.app.db.models import Message, Project, Run, Session as DBSession, ToolCall
-from backend.app.providers.base import ChatChunk, InternalMessage, ModelInfo, ModelOptions, Provider
-from backend.app.sandbox.local import LocalSandbox
+from chege_agent.agent.run_manager import RunManager
+from chege_agent.db.models import Message, Project, Run, Session as DBSession, ToolCall
+from chege_agent.providers.base import ChatChunk, InternalMessage, ModelInfo, ModelOptions, Provider
+from chege_agent.sandbox.local import LocalSandbox
 
 
 class FakeScriptedProvider(Provider):
@@ -43,12 +43,12 @@ def setup_test_app(tmp_path: Path, monkeypatch):
     engine = create_engine(f"sqlite:///{test_db_path}", connect_args={"check_same_thread": False})
     SQLModel.metadata.create_all(engine)
 
-    import backend.app.db.database as db_mod
-    import backend.app.agent.run_manager as rm_mod
+    import chege_agent.db.database as db_mod
+    import chege_agent.agent.run_manager as rm_mod
     monkeypatch.setattr(db_mod, "get_db_engine", lambda: engine)
     monkeypatch.setattr(rm_mod, "get_db_engine", lambda: engine)
 
-    from backend.app.core.config import get_settings
+    from chege_agent.core.config import get_settings
     settings = get_settings()
     monkeypatch.setattr(settings, "workdir", tmp_path / "workdir")
 

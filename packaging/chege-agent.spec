@@ -11,7 +11,7 @@ from PyInstaller.utils.hooks import collect_submodules
 ROOT = Path(SPECPATH).resolve().parent
 
 hiddenimports = (
-    collect_submodules("backend")
+    collect_submodules("chege_agent")
     + collect_submodules("uvicorn")
     + collect_submodules("starlette")
     + collect_submodules("fastapi")
@@ -31,12 +31,12 @@ hiddenimports = (
 )
 
 datas = [
-    (str(ROOT / "webui"), "webui"),
+    (str(ROOT / "src" / "chege_agent" / "webui"), "webui"),
 ]
 
 a = Analysis(
-    [str(ROOT / "backend" / "app" / "cli.py")],
-    pathex=[str(ROOT)],
+    [str(ROOT / "src" / "chege_agent" / "cli.py")],
+    pathex=[str(ROOT / "src")],
     binaries=[],
     datas=datas,
     hiddenimports=hiddenimports,

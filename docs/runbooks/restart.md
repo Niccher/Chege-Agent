@@ -12,11 +12,11 @@ The canonical health check URL is **http://127.0.0.1:8001/healthz**; use only po
 |---|---|
 | Runtime settings via `PATCH /api/v1/settings` | Applies to the running process only; cleared on restart. |
 | Settings that take effect on the next run | Apply on the next agent run; no restart needed. |
-| Saved defaults via `PUT /api/v1/settings/defaults` | Applies now and persists to `data/settings.json` (atomic write, mode 0600). `DELETE /api/v1/settings/defaults` clears saved defaults; runtime values remain until restart. |
+| Saved defaults via `PUT /api/v1/settings/defaults` | Applies now and persists to `var/data/settings.json` (atomic write, mode 0600). `DELETE /api/v1/settings/defaults` clears saved defaults; runtime values remain until restart. |
 | llama.cpp server knobs (`CHEGE_LLAMACPP_CTX`, `llamacpp_model`, host/port, `n_gpu_layers`) | Require `bash scripts/llamacpp.sh restart` on the host to take effect. |
 | Backend code / dependencies / container image | Requires `bash scripts/deploy.sh --isolated` (recreates only `chege-agent-local-web`). |
 
-Saved defaults live in `data/settings.json`. Appearance/theme is browser-only (localStorage key `lte-theme`) and is never sent to the server. The Settings UI labels which controls require a restart.
+Saved defaults live in `var/data/settings.json`. Appearance/theme is browser-only (localStorage key `lte-theme`) and is never sent to the server. The Settings UI labels which controls require a restart.
 
 ---
 
@@ -66,7 +66,7 @@ curl -f http://127.0.0.1:8001/healthz
 tar -czvf chege-backup-$(date +%F).tar.gz data/ workdir/ logs/
 ```
 
-This includes `data/settings.json` (saved defaults).
+This includes `var/data/settings.json` (saved defaults).
 
 ### Restore from backup
 
@@ -85,7 +85,7 @@ If the agent container terminates abruptly while a run is active:
 
 1. Clear any temporary SQLite lock files if needed:
    ```bash
-   rm -f ./data/chege.db-shm ./data/chege.db-wal
+   rm -f ./var/var/data/chege.db-shm ./var/var/data/chege.db-wal
    ```
 2. Recreate only the agent container:
    ```bash

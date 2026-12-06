@@ -15,7 +15,8 @@ env/
 .gitignore
 
 # Dependencies & Python Cache
-vendor/
+/vendor/
+!src/chege_agent/webui/assets/vendor/
 node_modules/
 __pycache__/
 *.py[cod]
@@ -27,6 +28,9 @@ __pycache__/
 .nox/
 
 # Runtime data, workspaces & secrets
+var/
+.runtime/
+fast-api/
 workdir/
 data/
 logs/
@@ -35,6 +39,13 @@ scratch/
 backup.sql
 *.pem
 *.key
+
+# Docs, packaging & repo metadata not needed inside the container image
+docs/
+packaging/
+.github/
+Makefile
+*.spec
 
 # Local models and partial downloads must never enter the build context
 .llamacpp/

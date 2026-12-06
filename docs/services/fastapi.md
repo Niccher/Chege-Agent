@@ -1,12 +1,12 @@
 # FastAPI Backend Service Architecture
 
-The core of Chege Agent is a modular FastAPI application under `backend/app/`. It is a single-user, local-only service: REST lives under `/api/v1/*` only, it binds to `127.0.0.1` with no in-app authentication by design, and the canonical local URL is **http://127.0.0.1:8001/**.
+The core of Chege Agent is a modular FastAPI application under `src/chege_agent/`. It is a single-user, local-only service: REST lives under `/api/v1/*` only, it binds to `127.0.0.1` with no in-app authentication by design, and the canonical local URL is **http://127.0.0.1:8001/**.
 
 ---
 
 ## 1. Application Lifecycle & Startup
 
-Defined in `backend/app/main.py`:
+Defined in `src/chege_agent/main.py`:
 
 ```python
 @asynccontextmanager
@@ -38,7 +38,7 @@ All REST endpoints are under `/api/v1/`.
 
 - `GET /api/v1/settings` — returns the current settings with secrets masked.
 - `PATCH /api/v1/settings` — applies changes to the running process only (cleared on restart).
-- `PUT /api/v1/settings/defaults` — applies changes **and** persists them to `data/settings.json` (written atomically, mode 0600) as "Save as defaults".
+- `PUT /api/v1/settings/defaults` — applies changes **and** persists them to `var/data/settings.json` (written atomically, mode 0600) as "Save as defaults".
 - `DELETE /api/v1/settings/defaults` — clears saved defaults; runtime values remain until restart.
 
 Editable fields: `default_provider`, `default_temperature` (0.2), `default_top_p` (0.9), `default_context_window` (8192), `max_steps` (50), `run_timeout_seconds` (600), `provider_timeout_seconds` (120), `sandbox_backend` (read-only, docker), `llamacpp_url` (http://host.docker.internal:8080/v1), `llamacpp_model`, `llamacpp_ctx` (8192), `ollama_url` (http://host.docker.internal:11434), `ollama_num_ctx` (8192), `ollama_keep_alive`, `ollama_model`, `openai_base_url` (https://api.openai.com/v1), `openai_api_key` (masked), `openai_max_tokens`.
@@ -86,7 +86,7 @@ Distinguish the **agent-side prompt budget** (`default_context_window` / `CHEGE_
 
 ---
 
-## 4. Agent Execution Engine (`backend/app/agent/`)
+## 4. Agent Execution Engine (`src/chege_agent/agent/`)
 
 1. **`run_manager.py`**:
    - Manages the lifecycle of an autonomous run.
@@ -113,7 +113,7 @@ Distinguish the **agent-side prompt budget** (`default_context_window` / `CHEGE_
 
 ---
 
-## 5. Tool Subsystem (`backend/app/tools/`)
+## 5. Tool Subsystem (`src/chege_agent/tools/`)
 
 All tools inherit from `BaseTool`:
 
@@ -146,7 +146,7 @@ class BaseTool(ABC):
 
 ---
 
-## 6. LLM Providers (`backend/app/providers/`)
+## 6. LLM Providers (`src/chege_agent/providers/`)
 
 Chege Agent decouples model invocation from provider vendors:
 

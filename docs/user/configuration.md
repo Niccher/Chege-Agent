@@ -11,7 +11,7 @@ The Settings console at [`/settings`](http://127.0.0.1:8001/settings) is a singl
 | Action | Endpoint | Persistence |
 |---|---|---|
 | Apply now | `PATCH /api/v1/settings` | Running process only (cleared on restart) |
-| Save as defaults | `PUT /api/v1/settings/defaults` | Applies now and persists to `data/settings.json` (atomic write, mode `0600`) |
+| Save as defaults | `PUT /api/v1/settings/defaults` | Applies now and persists to `var/data/settings.json` (atomic write, mode `0600`) |
 | Clear saved defaults | `DELETE /api/v1/settings/defaults` | Clears saved defaults; runtime values remain until restart |
 | Read (masked) | `GET /api/v1/settings` | Returns the current settings with secrets masked |
 | Test / list models | `GET /api/v1/settings/test-llamacpp`, `GET /api/v1/settings/test-ollama`, `GET /api/v1/settings/models` | — |
@@ -99,7 +99,7 @@ The [Models page](http://127.0.0.1:8001/models) manages local models through `/a
 | Pull Ollama model | `POST /models/ollama/pull` | Streams Ollama's `/api/pull` progress |
 | Switch Ollama model | `POST /models/ollama/select` | Instant per-request switch and makes `ollama` the active provider |
 
-GGUF files are stored in `.llamacpp/models` on the host. `scripts/modelctl.py` is a small local HTTP service (default port `8081`) started by `scripts/llamacpp.sh start`; it binds to loopback and the Docker bridge, so it is reachable from the host and the agent container but not the wider LAN. `CHEGE_LLAMACPP_CONTROL_URL` configures its address for the backend. Selecting a GGUF writes `.llamacpp/active-model.txt`, restarts the server, and saves the selection to `data/settings.json` immediately. Ollama selections are saved the same way. Use `bash scripts/llamacpp.sh select /path/to/model.gguf` to switch manually from the host.
+GGUF files are stored in `.llamacpp/models` on the host. `scripts/modelctl.py` is a small local HTTP service (default port `8081`) started by `scripts/llamacpp.sh start`; it binds to loopback and the Docker bridge, so it is reachable from the host and the agent container but not the wider LAN. `CHEGE_LLAMACPP_CONTROL_URL` configures its address for the backend. Selecting a GGUF writes `.llamacpp/active-model.txt`, restarts the server, and saves the selection to `var/data/settings.json` immediately. Ollama selections are saved the same way. Use `bash scripts/llamacpp.sh select /path/to/model.gguf` to switch manually from the host.
 
 The Models page labels each installed model with **Tools**, **Vision/OCR**, **No tools** or **Unknown**. Ollama capabilities come from Ollama's own `/api/show` capabilities list. For llama.cpp, the active model's chat template is inspected for tool-call support; inactive files and non-Ollama models use filename heuristics. Selecting a model on the Models page also switches `default_provider`, so the Playground uses it on the next run.
 

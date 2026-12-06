@@ -1,6 +1,6 @@
 import pytest
 from pathlib import Path
-from backend.app.security.paths import resolve_in, PathEscapeError, sanitize_project_name
+from chege_agent.security.paths import resolve_in, PathEscapeError, sanitize_project_name
 
 
 def test_resolve_in_valid_relative_path(tmp_path: Path):

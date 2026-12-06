@@ -200,10 +200,17 @@ Capability fields on `/models/overview` include `capabilities`, `supports_tools`
 |---|---|---|
 | GET | `/settings` | Returns the masked current settings |
 | PATCH | `/settings` | Applies changes to the running process only (cleared on restart) |
-| PUT | `/settings/defaults` | Applies changes **and** persists them to `data/settings.json` as "Save as defaults" |
+| PUT | `/settings/defaults` | Applies changes **and** persists them to `var/data/settings.json` as "Save as defaults" |
 | DELETE | `/settings/defaults` | Clears saved defaults (runtime values remain until restart) |
 
-`data/settings.json` is written atomically with mode `0600`. `POST /settings` is intentionally not exposed. Secrets (the OpenAI API key) are masked and never echoed back. Appearance/theme is a browser-only setting (localStorage key `lte-theme`) and is never sent to the server.
+`var/data/settings.json` is written atomically with mode `0600`. `POST /settings` is intentionally not exposed. Secrets (the OpenAI API key) are masked and never echoed back. Appearance/theme is a browser-only setting (localStorage key `lte-theme`) and is never sent to the server.
+
+## Interactive User Replies & Per-Project Approval Policies
+
+- `POST /api/v1/runs/{run_id}/reply` — submits `{"reply": "...", "call_id": "..."}` for a run in `awaiting_input` status (triggered by `ask_user`), scrubs secrets, records the tool response with matching `llm_call_id`, and resumes execution. Returns `404` if run not found, `400` if reply is empty/oversized (>16 KB), and `409` if run is not `awaiting_input`.
+- `GET /api/v1/projects/{project_slug}/policies` — lists per-project `ApprovalPolicy` overrides.
+- `PUT /api/v1/projects/{project_slug}/policies/{tool_name}` — upserts a policy (`{"action": "allow" | "ask" | "deny"}`). Project policies never override global disabled tools or required `prompt_once` grants.
+- `DELETE /api/v1/projects/{project_slug}/policies/{tool_name}` — removes a project policy override.
 
 Editable fields and their defaults:
 

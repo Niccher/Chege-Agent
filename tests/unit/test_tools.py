@@ -1,10 +1,10 @@
 import pytest
 from pathlib import Path
 from sqlmodel import Session, SQLModel, create_engine
-from backend.app.db.models import Project
-from backend.app.sandbox.local import LocalSandbox
-from backend.app.tools.base import ToolContext
-from backend.app.tools.file_tools import (
+from chege_agent.db.models import Project
+from chege_agent.sandbox.local import LocalSandbox
+from chege_agent.tools.base import ToolContext
+from chege_agent.tools.file_tools import (
     EditFileInput,
     EditFileTool,
     ListFilesInput,
@@ -14,7 +14,7 @@ from backend.app.tools.file_tools import (
     WriteFileInput,
     WriteFileTool,
 )
-from backend.app.tools.exec_tools import RunCommandInput, RunCommandTool
+from chege_agent.tools.exec_tools import RunCommandInput, RunCommandTool
 
 
 @pytest.fixture

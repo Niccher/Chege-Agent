@@ -2,8 +2,8 @@ import sys
 
 import pytest
 
-from backend.app.sandbox.docker import DockerSandbox, DockerSandboxError
-from backend.app.security.paths import PathEscapeError
+from chege_agent.sandbox.docker import DockerSandbox, DockerSandboxError
+from chege_agent.security.paths import PathEscapeError
 
 
 def test_docker_sandbox_maps_cwd_inside_workspace(tmp_path):

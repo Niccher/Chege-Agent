@@ -60,14 +60,14 @@ Only `chege-agent-local-web` is recreated by `bash scripts/deploy.sh --isolated`
 
 | Component | Directory | Runtime / Tech | Purpose |
 |---|---|---|---|
-| **API Routers** | `backend/app/api/` | FastAPI / Pydantic | Exposes `/api/v1/*` REST endpoints for projects, sessions (including fork and todos), runs, files (including the nested `/files/tree` browser), tools, settings, and providers. |
-| **Agent Engine** | `backend/app/agent/` | Python 3.12 | Orchestrates prompt assembly, loop guards, step checkpoints, and a unified context budget: `default_context_window` reserves tool-schema tokens and a completion allowance before building history. |
-| **Tool Registry** | `backend/app/tools/` | Python 3.12 | Implements atomic file operations, bash command execution, git tracking, and file search; disabled tools are blocked here at execution time. |
-| **Tool Governance** | `backend/app/tools/` + `backend/app/db/` | SQLModel / Python | `/tools` page and `GET/PATCH /api/v1/tools*` APIs backed by `tool_settings` and `tool_grants` tables; schema filtering plus mandatory execution guards and per-run `prompt_once` grants. |
-| **Sandbox Subsystem** | `backend/app/sandbox/` | Docker API / Subprocess | Enforces process isolation for executing shell commands and user scripts. |
-| **Providers** | `backend/app/providers/` | httpx / ollama-python | Normalizes tool schemas and streaming output across `llama_cpp` (llama.cpp), `ollama` (Ollama), and `openai` (OpenAI-compatible) APIs. |
-| **Event Bus** | `backend/app/events/` | Python Asyncio | Manages real-time SSE with DB-derived per-run sequence numbers, `Last-Event-ID` replay, keep-alive pings, `run.phase` updates, and the Activity feed. |
-| **Database** | `backend/app/db/` | SQLModel / SQLite | Persists relational state (projects, sessions, messages, runs, tool calls, tool settings, tool grants, and events). |
+| **API Routers** | `src/chege_agent/api/` | FastAPI / Pydantic | Exposes `/api/v1/*` REST endpoints for projects, sessions (including fork and todos), runs, files (including the nested `/files/tree` browser), tools, settings, and providers. |
+| **Agent Engine** | `src/chege_agent/agent/` | Python 3.12 | Orchestrates prompt assembly, loop guards, step checkpoints, and a unified context budget: `default_context_window` reserves tool-schema tokens and a completion allowance before building history. |
+| **Tool Registry** | `src/chege_agent/tools/` | Python 3.12 | Implements atomic file operations, bash command execution, git tracking, and file search; disabled tools are blocked here at execution time. |
+| **Tool Governance** | `src/chege_agent/tools/` + `src/chege_agent/db/` | SQLModel / Python | `/tools` page and `GET/PATCH /api/v1/tools*` APIs backed by `tool_settings` and `tool_grants` tables; schema filtering plus mandatory execution guards and per-run `prompt_once` grants. |
+| **Sandbox Subsystem** | `src/chege_agent/sandbox/` | Docker API / Subprocess | Enforces process isolation for executing shell commands and user scripts. |
+| **Providers** | `src/chege_agent/providers/` | httpx / ollama-python | Normalizes tool schemas and streaming output across `llama_cpp` (llama.cpp), `ollama` (Ollama), and `openai` (OpenAI-compatible) APIs. |
+| **Event Bus** | `src/chege_agent/events/` | Python Asyncio | Manages real-time SSE with DB-derived per-run sequence numbers, `Last-Event-ID` replay, keep-alive pings, `run.phase` updates, and the Activity feed. |
+| **Database** | `src/chege_agent/db/` | SQLModel / SQLite | Persists relational state (projects, sessions, messages, runs, tool calls, tool settings, tool grants, and events). |
 | **Web UI** | `webui/index.html` | Vanilla JS / Bootstrap | Single-page UI with syntax highlighting, diff rendering, the `/tools` governance page, an expandable tree-style Files tab, and phase/Activity indicators in `/app`. |
 
 ---

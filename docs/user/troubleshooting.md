@@ -89,7 +89,7 @@ Chege Agent enables Write-Ahead Logging (WAL) by default. If a previous containe
 1. Stop the stack: `bash scripts/deploy.sh stop`
 2. Remove any lingering shm/wal lock files if corrupted:
    ```bash
-   ls -la ./data/chege.db*
+   ls -la ./var/var/data/chege.db*
    ```
 3. Restart cleanly with `bash scripts/deploy.sh --isolated`.
 

@@ -2,10 +2,10 @@ import sys
 from pathlib import Path
 import pytest
 
-from backend.app import cli
-from backend.app.core.config import _default_base_dir
-from backend.app.sandbox.docker import DockerSandbox
-from backend.app.version import __version__
+from chege_agent import cli
+from chege_agent.core.config import _default_base_dir
+from chege_agent.sandbox.docker import DockerSandbox
+from chege_agent.version import __version__
 
 
 def test_cli_version_output(capsys):

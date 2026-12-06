@@ -57,10 +57,10 @@ CHEGE_OLLAMA_URL=http://127.0.0.1:11434
 Start Uvicorn with auto-reload:
 
 ```bash
-uvicorn backend.app.main:app --host 127.0.0.1 --port 8001 --reload
+uvicorn chege_agent.main:app --host 127.0.0.1 --port 8001 --reload
 ```
 
-The server will automatically reload when files in `backend/app/` or `webui/` are modified.
+The server will automatically reload when files in `src/chege_agent/` or `webui/` are modified.
 
 Visit:
 - Web UI: [http://127.0.0.1:8001/](http://127.0.0.1:8001/)

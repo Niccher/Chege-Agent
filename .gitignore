@@ -14,7 +14,8 @@ env/
 *.swo
 
 # Dependencies & Python Cache
-vendor/
+/vendor/
+!src/chege_agent/webui/assets/vendor/
 node_modules/
 __pycache__/
 *.py[cod]
@@ -26,6 +27,9 @@ __pycache__/
 .nox/
 
 # Agent Workspaces, Runtime Data & Secrets
+var/
+.runtime/
+fast-api/
 workdir/
 data/
 scratch/
