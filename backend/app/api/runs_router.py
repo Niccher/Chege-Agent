@@ -33,6 +33,7 @@ def get_run_manager(settings: Settings = Depends(get_settings)) -> RunManager:
                 image=settings.default_sandbox_image,
                 docker_host=settings.docker_socket_proxy,
                 container_prefix=settings.sandbox_container_prefix,
+                host_workspace_root=settings.host_project_root(slug),
             )
         return LocalSandbox(workspace_root)
 
@@ -149,6 +150,7 @@ async def start_run(
         status="running",
         model=model_name,
         provider=(request.provider or settings.default_provider),
+        policy_mode=request.policy_mode,
     )
     db.add(run)
     db.commit()
@@ -216,6 +218,7 @@ async def submit_approvals(
     run_id: str,
     request: SubmitApprovalsRequest,
     run_mgr: RunManager = Depends(get_run_manager),
+    db: Session = Depends(get_db_session),
     settings: Settings = Depends(get_settings),
 ):
     """Resume execution of an awaiting_approval run after user approval or rejection.
@@ -224,16 +227,27 @@ async def submit_approvals(
         run_id: Unique UUID of the suspended run.
         request: Tool approval and rejection decisions with optional edited arguments.
         run_mgr: Active RunManager singleton instance.
+        db: Active database session dependency.
         settings: Application configuration settings.
 
     Returns:
         ResumeRunResponse: Status confirming resumption.
     """
+    run = db.get(Run, run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail=f"Run {run_id} not found.")
+    effective_model = (
+        request.model
+        if request.model and request.model != DEFAULT_MODEL
+        else (run.model or resolve_model(request.model, run.provider or None, settings))
+    )
+    effective_policy = run.policy_mode or "auto_edit"
     try:
         await run_mgr.continue_run(
             run_id=run_id,
             approvals=[a.model_dump() for a in request.approvals],
-            model_name=resolve_model(request.model, None, settings),
+            model_name=effective_model,
+            policy_mode=effective_policy,
         )
         return {"status": "resumed"}
     except KeyError as e:

@@ -1,3 +1,4 @@
+import json
 from typing import AsyncIterator
 import ollama
 from backend.app.core.logging import get_logger
@@ -69,7 +70,20 @@ class OllamaProvider(Provider):
         for m in messages:
             msg_dict: dict = {"role": m.role, "content": m.content}
             if m.tool_calls:
-                msg_dict["tool_calls"] = m.tool_calls
+                normalized_calls = []
+                for tc in m.tool_calls:
+                    tc_copy = dict(tc) if isinstance(tc, dict) else tc
+                    if isinstance(tc_copy, dict) and isinstance(tc_copy.get("function"), dict):
+                        fn = dict(tc_copy["function"])
+                        raw_args = fn.get("arguments")
+                        if isinstance(raw_args, str):
+                            try:
+                                fn["arguments"] = json.loads(raw_args)
+                            except ValueError:
+                                fn["arguments"] = {}
+                        tc_copy["function"] = fn
+                    normalized_calls.append(tc_copy)
+                msg_dict["tool_calls"] = normalized_calls
             if m.role == "tool" and m.tool_name:
                 msg_dict["tool_name"] = m.tool_name
             ollama_messages.append(msg_dict)

@@ -2,7 +2,7 @@
 
 A personal, local-only AI coding agent. Chege Agent creates project workspaces, talks to a local (or compatible) LLM, streams tool calls live, asks before risky actions, and lets you inspect diffs and roll back automatically created checkpoints.
 
-**No login, no users, no tenants.** The service binds to `127.0.0.1` by default; anything that can reach the port has full access. The canonical local URL is **http://127.0.0.1:8001/**.
+**No login, no users, no tenants.** The service binds to `127.0.0.1` by default; anything that can reach the port has full access. The canonical local URL is **http://127.0.0.1:8000/**.
 
 If you only need to run it, this page is enough. Maintainers: [docs/README.md](docs/README.md).
 
@@ -18,7 +18,7 @@ If you only need to run it, this page is enough. Maintainers: [docs/README.md](d
 
 ## Quickstart / how it works
 
-1. Open **http://127.0.0.1:8001/** and go to the [Playground](/app) to create a project, start a thread (or fork one), and run a prompt.
+1. Open **http://127.0.0.1:8000/** and go to the [Playground](/app) to create a project, start a thread (or fork one), and run a prompt.
 2. Use the [Tools page](/tools) to review what the agent can do, disable tools you don't want it to use, or enable a `prompt_once` grant.
 3. Tune defaults and provider endpoints in [Settings](/settings) (every control has a hover tooltip), and pick a model on [Models](/models).
 
@@ -28,18 +28,18 @@ If you only need to run it, this page is enough. Maintainers: [docs/README.md](d
 
 | Page | URL | Purpose |
 |---|---|---|
-| **Landing page** | [http://127.0.0.1:8001/](http://127.0.0.1:8001/) | What it is, 60-second quickstart, safety model, links |
-| **Playground** | [http://127.0.0.1:8001/app](http://127.0.0.1:8001/app) | Chat with timestamps/duration/token metadata, copy/resend, streamed events, run phase/Activity/Reasoning, tree-style Files tab, approvals, diffs, delete thread/project |
-| **Tools** | [http://127.0.0.1:8001/tools](http://127.0.0.1:8001/tools) | Review all 20 tools; enable/disable and `prompt_once` grants; persistent tool-call history |
-| **How it works** | [http://127.0.0.1:8001/guide](http://127.0.0.1:8001/guide) | Project → session → run → approve → inspect/revert |
-| **Setup & config** | [http://127.0.0.1:8001/setup](http://127.0.0.1:8001/setup) | Deploy flags, providers, database choices, SSH tunnel |
-| **Settings console** | [http://127.0.0.1:8001/settings](http://127.0.0.1:8001/settings) | Tooltips on every control, sandbox, provider config, agent defaults and context budget |
-| **Models** | [http://127.0.0.1:8001/models](http://127.0.0.1:8001/models) | Capability badges, Hugging Face GGUF catalog, downloads and active-model switching |
-| **API reference** | [http://127.0.0.1:8001/api](http://127.0.0.1:8001/api) | `/api/v1` route and status-code reference |
-| **Safety model** | [http://127.0.0.1:8001/security](http://127.0.0.1:8001/security) | Loopback boundary, sandbox, approvals, checkpoints |
-| **System status** | [http://127.0.0.1:8001/status](http://127.0.0.1:8001/status) | Live health, provider and tool status |
-| **Swagger UI** | [http://127.0.0.1:8001/docs](http://127.0.0.1:8001/docs) | Interactive OpenAPI (`/api/v1/openapi.json`) |
-| **Health** | `GET http://127.0.0.1:8001/healthz` | Liveness probe |
+| **Landing page** | [http://127.0.0.1:8000/](http://127.0.0.1:8000/) | What it is, 60-second quickstart, safety model, links |
+| **Playground** | [http://127.0.0.1:8000/app](http://127.0.0.1:8000/app) | Chat with timestamps/duration/token metadata, copy/resend, streamed events, run phase/Activity/Reasoning, tree-style Files tab, approvals, diffs, delete thread/project |
+| **Tools** | [http://127.0.0.1:8000/tools](http://127.0.0.1:8000/tools) | Review all 20 tools; enable/disable and `prompt_once` grants; persistent tool-call history |
+| **How it works** | [http://127.0.0.1:8000/guide](http://127.0.0.1:8000/guide) | Project → session → run → approve → inspect/revert |
+| **Setup & config** | [http://127.0.0.1:8000/setup](http://127.0.0.1:8000/setup) | Deploy flags, providers, database choices, SSH tunnel |
+| **Settings console** | [http://127.0.0.1:8000/settings](http://127.0.0.1:8000/settings) | Tooltips on every control, sandbox, provider config, agent defaults and context budget |
+| **Models** | [http://127.0.0.1:8000/models](http://127.0.0.1:8000/models) | Capability badges, Hugging Face GGUF catalog, downloads and active-model switching |
+| **API reference** | [http://127.0.0.1:8000/api](http://127.0.0.1:8000/api) | `/api/v1` route and status-code reference |
+| **Safety model** | [http://127.0.0.1:8000/security](http://127.0.0.1:8000/security) | Loopback boundary, sandbox, approvals, checkpoints |
+| **System status** | [http://127.0.0.1:8000/status](http://127.0.0.1:8000/status) | Live health, provider and tool status |
+| **Swagger UI** | [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs) | Interactive OpenAPI (`/api/v1/openapi.json`) |
+| **Health** | `GET http://127.0.0.1:8000/healthz` | Liveness probe |
 
 The UI is AdminLTE 4 with locally vendored assets, so it works offline.
 
@@ -70,11 +70,11 @@ bash scripts/deploy.sh --with-ollama
 
 ```bash
 git clone https://github.com/Niccher/Chege-Agent.git
-cd "Chege Agent"
+cd Chege-Agent
 bash scripts/deploy.sh --isolated
 ```
 
-`--isolated` is the supported local deploy path: it recreates **only** `chege-agent-local-web` and never touches unrelated containers. The script syncs `.env`, validates Compose, builds the app and sandbox images, starts the stack on loopback, waits for `/healthz`, and prints all URLs. It never publishes infrastructure ports or changes your Git checkout. The app is then at **http://127.0.0.1:8001/**.
+`--isolated` is the supported local deploy path: it recreates **only** `chege-agent-local-web` and never touches unrelated containers. The script syncs `.env`, validates Compose, builds the app and sandbox images, starts the stack on loopback, waits for `/healthz`, and prints all URLs. It never publishes infrastructure ports or changes your Git checkout. The app is then at **http://127.0.0.1:8000/**.
 
 Common variants (`--isolated` remains the supported local path):
 
@@ -122,7 +122,7 @@ Manual Compose (`docker compose up --build -d`) still works, but the deploy scri
 For remote use, keep the loopback binding and tunnel in:
 
 ```bash
-ssh -N -L 8001:127.0.0.1:8001 user@your-machine
+ssh -N -L 8000:127.0.0.1:8000 user@your-machine
 ```
 
 ---
@@ -154,7 +154,7 @@ Only versioned routes exist: **`/api/v1/*`**. Unversioned `/api/*` aliases and `
 | Variable | Default | Purpose |
 |---|---|---|
 | `CHEGE_HOST` | `127.0.0.1` | Loopback binding. Keep it. |
-| `CHEGE_PORT` | `8001` | Host port mapped to the container (canonical local URL `http://127.0.0.1:8001/`). |
+| `CHEGE_PORT` | `8000` | Host port mapped to the container (canonical local URL `http://127.0.0.1:8000/`). |
 | `CHEGE_DATABASE_URL` | empty | Empty = SQLite; set by the Postgres overlay. |
 | `CHEGE_DEFAULT_CONTEXT_WINDOW` | `8192` | Agent-side prompt budget; tool-schema tokens and a completion reserve are subtracted before building history. |
 | `CHEGE_LLAMACPP_CTX` | `8192` | llama-server context (`n_ctx`); separate from the agent-side budget and requires `bash scripts/llamacpp.sh restart` to change. |
@@ -203,7 +203,7 @@ bash scripts/llamacpp.sh select /path/to/model.gguf   # switch llama.cpp model m
 |---|---|---|
 | Cannot reach llama.cpp | Bound to loopback only | Start with `--host 0.0.0.0 --port 8080`. |
 | Cannot reach Ollama | Host firewall/binding | `OLLAMA_HOST=0.0.0.0:11434 ollama serve`. |
-| Port 8001 busy | Conflicting process | Change `CHEGE_PORT` in `.env` and redeploy with `bash scripts/deploy.sh --isolated`. |
+| Port 8000 busy | Conflicting process | Change `CHEGE_PORT` in `.env` (e.g. `8001`) and redeploy with `bash scripts/deploy.sh --isolated`. |
 | Sandbox proxy unreachable | Docker daemon/socket proxy down | `bash scripts/deploy.sh logs docker-socket-proxy`. |
 | Container unhealthy | Startup delay | `bash scripts/deploy.sh logs chege-agent`. |
 

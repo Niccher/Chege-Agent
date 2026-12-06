@@ -62,6 +62,7 @@ class Run(SQLModel, table=True):
     status: str = Field(default="running", index=True)  # running, awaiting_approval, completed, failed, cancelled, stalled
     model: str = Field(default="")
     provider: str = Field(default="")
+    policy_mode: str = Field(default="auto_edit")
     prompt_tokens: int = Field(default=0)
     completion_tokens: int = Field(default=0)
     total_tokens: int = Field(default=0)
@@ -75,6 +76,7 @@ class ToolCall(SQLModel, table=True):
 
     id: str = Field(default_factory=generate_uuid, primary_key=True)
     run_id: str = Field(index=True, foreign_key="runs.id")
+    llm_call_id: Optional[str] = Field(default=None)
     tool_name: str = Field(index=True)
     arguments_json: str = Field(default="{}")
     status: str = Field(default="proposed", index=True)  # proposed, pending, approved, rejected, executing, completed, failed

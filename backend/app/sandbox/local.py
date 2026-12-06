@@ -1,6 +1,8 @@
 import asyncio
 from collections import deque
+import os
 from pathlib import Path
+import signal
 from typing import AsyncIterator
 import uuid
 from backend.app.core.logging import get_logger
@@ -8,6 +10,36 @@ from backend.app.sandbox.base import BaseSandbox, ProcessInfo
 from backend.app.security.paths import resolve_in
 
 logger = get_logger("sandbox.local")
+
+_SAFE_ENV_KEYS = (
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TERM",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    "VIRTUAL_ENV",
+    "PYTHONPATH",
+    "NODE_PATH",
+    "GOPATH",
+    "CARGO_HOME",
+    "RUSTUP_HOME",
+)
+
+
+def _sanitized_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Return a minimal environment without leaking host API keys or DB credentials."""
+    clean = {k: os.environ[k] for k in _SAFE_ENV_KEYS if k in os.environ}
+    clean.setdefault("PYTHONDONTWRITEBYTECODE", "1")
+    if extra:
+        clean.update(extra)
+    return clean
 
 
 class LocalProcess:
@@ -66,9 +98,10 @@ class LocalSandbox(BaseSandbox):
         proc = await asyncio.create_subprocess_shell(
             command,
             cwd=str(real_cwd),
-            env=env,
+            env=_sanitized_env(env),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,
         )
 
         try:
@@ -81,8 +114,15 @@ class LocalSandbox(BaseSandbox):
             )
         except asyncio.TimeoutError:
             try:
-                proc.kill()
-            except ProcessLookupError:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            except Exception:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+            try:
+                await proc.wait()
+            except Exception:
                 pass
             return (-1, "", f"Command timed out after {timeout} seconds.")
 
@@ -97,9 +137,10 @@ class LocalSandbox(BaseSandbox):
         proc = await asyncio.create_subprocess_shell(
             command,
             cwd=str(real_cwd),
-            env=env,
+            env=_sanitized_env(env),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
+            start_new_session=True,
         )
 
         try:
@@ -110,7 +151,13 @@ class LocalSandbox(BaseSandbox):
                 yield line.decode("utf-8", errors="replace").rstrip("\r\n")
             await proc.wait()
         except asyncio.TimeoutError:
-            proc.kill()
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            except Exception:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
             yield f"[ERROR]: Command timed out after {timeout} seconds."
 
     async def start_process(self, command: str, name: str, cwd: str = ".") -> str:
@@ -118,6 +165,7 @@ class LocalSandbox(BaseSandbox):
         proc = await asyncio.create_subprocess_shell(
             command,
             cwd=str(real_cwd),
+            env=_sanitized_env(),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             start_new_session=True,

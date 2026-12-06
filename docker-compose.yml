@@ -33,6 +33,7 @@ services:
       - CHEGE_DATABASE_URL=${CHEGE_DATABASE_URL:-}
       - CHEGE_DATA_DIR=/app/data
       - CHEGE_WORKDIR=/app/workdir
+      - CHEGE_HOST_WORKDIR=${CHEGE_HOST_WORKDIR:-}
       - CHEGE_LOGS_DIR=/app/logs
       - CHEGE_SANDBOX_BACKEND=${CHEGE_SANDBOX_BACKEND:-docker}
       - CHEGE_DOCKER_SOCKET_PROXY=${CHEGE_DOCKER_SOCKET_PROXY:-tcp://docker-socket-proxy:2375}

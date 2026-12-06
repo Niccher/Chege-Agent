@@ -35,8 +35,11 @@ dev = [
     "mypy>=1.10.0",
 ]
 
+[project.scripts]
+chege-agent = "backend.app.cli:main"
+
 [tool.hatch.build.targets.wheel]
-packages = ["backend/app"]
+packages = ["backend"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

@@ -1,11 +1,15 @@
 import difflib
 import mimetypes
+import os
 from pathlib import Path
 from pydantic import BaseModel, Field
 import pathspec
 
 from backend.app.security.paths import resolve_in
+from backend.app.security.scrubber import scrub_secrets
 from backend.app.tools.base import BaseTool, RiskLevel, ToolContext, ToolResult
+
+MAX_TEXT_FILE_BYTES = 5 * 1024 * 1024  # 5 MB safety cap
 
 
 # ---------------------------------------------------------------------------
@@ -33,6 +37,12 @@ class EditFileTool(BaseTool):
 
         if not full_path.exists() or not full_path.is_file():
             return ToolResult(content=f"ERROR: File '{args.path}' does not exist.", is_error=True)
+
+        if full_path.stat().st_size > MAX_TEXT_FILE_BYTES:
+            return ToolResult(
+                content=f"ERROR: File '{args.path}' exceeds the 5MB edit size limit.",
+                is_error=True,
+            )
 
         content = full_path.read_text(encoding="utf-8", errors="replace")
 
@@ -104,6 +114,12 @@ class ReadFileTool(BaseTool):
         if not full_path.is_file():
             return ToolResult(content=f"ERROR: '{args.path}' is a directory, not a file.", is_error=True)
 
+        if full_path.stat().st_size > MAX_TEXT_FILE_BYTES:
+            return ToolResult(
+                content=f"ERROR: File '{args.path}' exceeds the 5MB read size limit.",
+                is_error=True,
+            )
+
         # Check for binary file
         with open(full_path, "rb") as bf:
             chunk = bf.read(1024)
@@ -128,7 +144,7 @@ class ReadFileTool(BaseTool):
             )
 
         selected_lines = lines[start_idx:end_idx]
-        numbered = [f"{start_idx + i + 1:4d} | {line}" for i, line in enumerate(selected_lines)]
+        numbered = [f"{start_idx + i + 1:4d} | {scrub_secrets(line)}" for i, line in enumerate(selected_lines)]
         header = f"File: {args.path} ({total_lines} total lines, showing {offset}-{end_idx}):\n\n"
         body = "\n".join(numbered)
 
@@ -243,27 +259,46 @@ class ListFilesTool(BaseTool):
 
         spec = self._load_gitignore(ctx.workspace_root)
         files: list[str] = []
+        root_resolved = ctx.workspace_root.resolve()
+        base_resolved = base_dir.resolve()
+        max_depth = max(1, args.max_depth)
 
-        for p in base_dir.rglob("*"):
-            rel_to_root = p.relative_to(ctx.workspace_root)
-            rel_to_base = p.relative_to(base_dir)
+        # Use os.walk with in-place dirnames pruning so ignored trees like
+        # node_modules/ or .git/ are never traversed.
+        for current_root, dirnames, filenames in os.walk(base_resolved):
+            current_path = Path(current_root)
+            rel_base_parts = () if current_path == base_resolved else current_path.relative_to(base_resolved).parts
+            depth = len(rel_base_parts)
 
-            # Check depth
-            if len(rel_to_base.parts) > args.max_depth:
+            kept_dirs: list[str] = []
+            for d in dirnames:
+                d_path = current_path / d
+                rel_to_root = d_path.relative_to(root_resolved)
+                rel_str = str(rel_to_root).replace("\\", "/") + "/"
+                if spec.match_file(rel_str):
+                    continue
+                if depth + 1 <= max_depth:
+                    kept_dirs.append(d)
+                    try:
+                        if not any(d_path.iterdir()):
+                            files.append(f"{rel_to_root}/ (empty directory)")
+                    except OSError:
+                        pass
+            dirnames[:] = kept_dirs
+
+            if depth + 1 > max_depth:
                 continue
-
-            rel_str = str(rel_to_root).replace("\\", "/")
-            if p.is_dir():
-                rel_str += "/"
-
-            if spec.match_file(rel_str):
-                continue
-
-            if p.is_file():
-                size = p.stat().st_size
+            for f in filenames:
+                f_path = current_path / f
+                rel_to_root = f_path.relative_to(root_resolved)
+                rel_str = str(rel_to_root).replace("\\", "/")
+                if spec.match_file(rel_str):
+                    continue
+                try:
+                    size = f_path.stat().st_size
+                except OSError:
+                    size = 0
                 files.append(f"{rel_to_root} ({size} bytes)")
-            elif p.is_dir() and not any(p.iterdir()):
-                files.append(f"{rel_to_root}/ (empty directory)")
 
         if not files:
             return ToolResult(content=f"Directory '{args.directory}' contains no matching files.")

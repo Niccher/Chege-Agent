@@ -2,6 +2,7 @@ import json
 from typing import AsyncIterator
 import httpx
 from backend.app.core.logging import get_logger
+from backend.app.security.scrubber import scrub_secrets
 from backend.app.providers.base import (
     ChatChunk,
     InternalMessage,
@@ -101,7 +102,8 @@ class OpenAICompatProvider(Provider):
             ) as response:
                 if response.status_code != 200:
                     err_body = await response.aread()
-                    raise RuntimeError(f"OpenAI API error ({response.status_code}): {err_body.decode()}")
+                    err_text = scrub_secrets(err_body.decode("utf-8", errors="replace"))
+                    raise RuntimeError(f"OpenAI API error ({response.status_code}): {err_text}")
 
                 tool_calls_acc: dict[int, dict] = {}
 
@@ -114,8 +116,17 @@ class OpenAICompatProvider(Provider):
 
                     try:
                         chunk_obj = json.loads(data_str)
+                        usage = chunk_obj.get("usage") or {}
+                        prompt_tokens = int(usage.get("prompt_tokens") or 0)
+                        completion_tokens = int(usage.get("completion_tokens") or 0)
                         choices = chunk_obj.get("choices", [])
                         if not choices:
+                            if prompt_tokens or completion_tokens:
+                                yield ChatChunk(
+                                    delta_content="",
+                                    prompt_tokens=prompt_tokens,
+                                    completion_tokens=completion_tokens,
+                                )
                             continue
                         choice = choices[0]
                         delta = choice.get("delta", {})
@@ -123,9 +134,6 @@ class OpenAICompatProvider(Provider):
                         thinking_piece = delta.get("reasoning_content", "") or delta.get("thinking", "")
                         delta_tool_calls = delta.get("tool_calls", [])
                         finish_reason = choice.get("finish_reason")
-                        usage = chunk_obj.get("usage") or {}
-                        prompt_tokens = int(usage.get("prompt_tokens") or 0)
-                        completion_tokens = int(usage.get("completion_tokens") or 0)
 
                         # Accumulate streaming tool call deltas by index
                         if delta_tool_calls:

@@ -66,13 +66,16 @@ def create_project(
             created_dir = True
         git_dir = work_dir / ".git"
         if not git_dir.exists():
-            for argv in (
-                ["git", "init"],
-                ["git", "config", "user.name", "Chege Agent"],
-                ["git", "config", "user.email", "agent@chege.local"],
-                ["git", "commit", "--allow-empty", "-m", "Initial repository commit"],
-            ):
-                subprocess.run(argv, cwd=work_dir, capture_output=True, check=True)
+            if shutil.which("git") is None:
+                logger.warning("git binary not found; creating workspace '%s' without Git checkpoints.", slug)
+            else:
+                for argv in (
+                    ["git", "init"],
+                    ["git", "config", "user.name", "Chege Agent"],
+                    ["git", "config", "user.email", "agent@chege.local"],
+                    ["git", "commit", "--allow-empty", "-m", "Initial repository commit"],
+                ):
+                    subprocess.run(argv, cwd=work_dir, capture_output=True, check=True)
 
         project = Project(
             name=request.name.strip(),

@@ -141,5 +141,9 @@ class ContextBuilder:
             )
 
         selected.reverse()
+        # Never start conversation history with orphaned `tool` messages whose
+        # preceding `assistant(tool_calls)` message was truncated by the budget.
+        while selected and selected[0].role == "tool":
+            selected.pop(0)
         # Ensure system prompt is first
         return [InternalMessage(role="system", content=system_prompt)] + selected

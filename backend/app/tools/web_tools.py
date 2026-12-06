@@ -1,3 +1,4 @@
+import asyncio
 import ipaddress
 import re
 import socket
@@ -7,6 +8,7 @@ from pydantic import BaseModel, Field
 from backend.app.tools.base import BaseTool, RiskLevel, ToolContext, ToolResult
 
 BLOCKED_HOSTNAMES = {"localhost", "127.0.0.1", "0.0.0.0", "169.254.169.254", "::1", "metadata.google.internal"}
+MAX_FETCH_BYTES = 2 * 1024 * 1024  # 2 MB streaming download cap
 
 
 def is_safe_url(url: str) -> tuple[bool, str]:
@@ -66,7 +68,7 @@ class WebFetchTool(BaseTool):
         return clean.strip()
 
     async def run(self, ctx: ToolContext, args: WebFetchInput) -> ToolResult:
-        safe, reason = is_safe_url(args.url)
+        safe, reason = await asyncio.to_thread(is_safe_url, args.url)
         if not safe:
             return ToolResult(content=f"ERROR: {reason}.", is_error=True)
 
@@ -74,32 +76,39 @@ class WebFetchTool(BaseTool):
         headers = {"User-Agent": "ChegeAgent/0.2.0 (+https://github.com/chege-agent)"}
         try:
             async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
-                resp = None
+                raw_bytes = bytearray()
+                status_code = 0
                 for _ in range(5):
-                    resp = await client.get(current_url, headers=headers)
-                    if resp.is_redirect:
-                        loc = resp.headers.get("Location")
-                        if not loc:
-                            break
-                        redirect_url = urljoin(current_url, loc)
-                        safe, reason = is_safe_url(redirect_url)
-                        if not safe:
-                            return ToolResult(content=f"ERROR: Redirect blocked: {reason}.", is_error=True)
-                        current_url = redirect_url
-                    else:
+                    async with client.stream("GET", current_url, headers=headers) as resp:
+                        status_code = resp.status_code
+                        if resp.is_redirect:
+                            loc = resp.headers.get("Location")
+                            if not loc:
+                                break
+                            redirect_url = urljoin(current_url, loc)
+                            safe, reason = await asyncio.to_thread(is_safe_url, redirect_url)
+                            if not safe:
+                                return ToolResult(content=f"ERROR: Redirect blocked: {reason}.", is_error=True)
+                            current_url = redirect_url
+                            continue
+
+                        if status_code >= 400:
+                            return ToolResult(content=f"ERROR: HTTP {status_code} fetching '{current_url}'", is_error=True)
+
+                        async for chunk in resp.aiter_bytes(chunk_size=16384):
+                            raw_bytes.extend(chunk)
+                            if len(raw_bytes) >= MAX_FETCH_BYTES:
+                                break
                         break
 
-                if resp is None:
+                if status_code == 0:
                     return ToolResult(content=f"ERROR: No response received from '{args.url}'", is_error=True)
 
-                if resp.status_code >= 400:
-                    return ToolResult(content=f"ERROR: HTTP {resp.status_code} fetching '{current_url}'", is_error=True)
-
-                raw_text = resp.text
+                raw_text = bytes(raw_bytes[:MAX_FETCH_BYTES]).decode("utf-8", errors="replace")
                 clean_text = self._html_to_clean_text(raw_text)
 
                 max_chars = 30000
-                truncated = False
+                truncated = len(raw_bytes) >= MAX_FETCH_BYTES
                 if len(clean_text) > max_chars:
                     truncated = True
                     clean_text = clean_text[:max_chars] + "\n\n... (Content truncated at 30KB)"

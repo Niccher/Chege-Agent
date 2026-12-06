@@ -278,7 +278,11 @@ async def list_available_models(
 @router.get("/test-llamacpp")
 async def test_llamacpp(url: str | None = None, settings: Settings = Depends(get_settings)):
     raw_url = (url or settings.llamacpp_url).strip()
-    provider = LlamaCppProvider(base_url=raw_url)
+    try:
+        validated = _http_url(raw_url, "llamacpp_url")
+    except HTTPException as exc:
+        return {"status": "error", "message": str(exc.detail)}
+    provider = LlamaCppProvider(base_url=validated)
     return await provider.check_health()
 
 

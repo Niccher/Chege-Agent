@@ -30,17 +30,24 @@ class GitDiffTool(BaseTool):
                 return ToolResult(content=f"ERROR: {str(e)}", is_error=True)
             cmd.extend(["--", rel_path])
 
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            cwd=str(ctx.workspace_root),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                cwd=str(ctx.workspace_root),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+        except FileNotFoundError:
+            return ToolResult(content="ERROR: 'git' is not installed in this environment.", is_error=True)
         try:
             stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=30)
         except asyncio.TimeoutError:
             proc.kill()
             return ToolResult(content="ERROR: git diff timed out after 30 seconds.", is_error=True)
+
+        if proc.returncode != 0:
+            err = stderr.decode("utf-8", errors="replace").strip()
+            return ToolResult(content=f"ERROR: git diff failed: {err or 'not a git repository'}", is_error=True)
 
         out = stdout.decode("utf-8", errors="replace").strip()
         if not out:
@@ -55,17 +62,24 @@ class GitStatusTool(BaseTool):
     args_model = EmptyInput
 
     async def run(self, ctx: ToolContext, args: EmptyInput) -> ToolResult:
-        proc = await asyncio.create_subprocess_exec(
-            "git", "status", "--short",
-            cwd=str(ctx.workspace_root),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
         try:
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=30)
+            proc = await asyncio.create_subprocess_exec(
+                "git", "status", "--short",
+                cwd=str(ctx.workspace_root),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+        except FileNotFoundError:
+            return ToolResult(content="ERROR: 'git' is not installed in this environment.", is_error=True)
+        try:
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=30)
         except asyncio.TimeoutError:
             proc.kill()
             return ToolResult(content="ERROR: git status timed out after 30 seconds.", is_error=True)
+
+        if proc.returncode != 0:
+            err = stderr.decode("utf-8", errors="replace").strip()
+            return ToolResult(content=f"ERROR: git status failed: {err or 'not a git repository'}", is_error=True)
 
         out = stdout.decode("utf-8", errors="replace").strip()
         return ToolResult(content=out if out else "Working tree clean.")
@@ -85,24 +99,30 @@ class GitCommitTool(BaseTool):
 
     async def run(self, ctx: ToolContext, args: GitCommitInput) -> ToolResult:
         if args.all_files:
-            stage_proc = await asyncio.create_subprocess_exec(
-                "git", "add", ".",
-                cwd=str(ctx.workspace_root),
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
+            try:
+                stage_proc = await asyncio.create_subprocess_exec(
+                    "git", "add", ".",
+                    cwd=str(ctx.workspace_root),
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+            except FileNotFoundError:
+                return ToolResult(content="ERROR: 'git' is not installed in this environment.", is_error=True)
             try:
                 await asyncio.wait_for(stage_proc.communicate(), timeout=30)
             except asyncio.TimeoutError:
                 stage_proc.kill()
                 return ToolResult(content="ERROR: git add timed out after 30 seconds.", is_error=True)
 
-        proc = await asyncio.create_subprocess_exec(
-            "git", "commit", "-m", args.message,
-            cwd=str(ctx.workspace_root),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "git", "commit", "-m", args.message,
+                cwd=str(ctx.workspace_root),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+        except FileNotFoundError:
+            return ToolResult(content="ERROR: 'git' is not installed in this environment.", is_error=True)
         try:
             stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=30)
         except asyncio.TimeoutError:
@@ -126,17 +146,24 @@ class GitLogTool(BaseTool):
 
     async def run(self, ctx: ToolContext, args: GitLogInput) -> ToolResult:
         limit = max(1, min(args.limit, 100))
-        proc = await asyncio.create_subprocess_exec(
-            "git", "log", f"-n{limit}", "--oneline", "--decorate",
-            cwd=str(ctx.workspace_root),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
         try:
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=30)
+            proc = await asyncio.create_subprocess_exec(
+                "git", "log", f"-n{limit}", "--oneline", "--decorate",
+                cwd=str(ctx.workspace_root),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+        except FileNotFoundError:
+            return ToolResult(content="ERROR: 'git' is not installed in this environment.", is_error=True)
+        try:
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=30)
         except asyncio.TimeoutError:
             proc.kill()
             return ToolResult(content="ERROR: git log timed out after 30 seconds.", is_error=True)
+
+        if proc.returncode != 0:
+            err = stderr.decode("utf-8", errors="replace").strip()
+            return ToolResult(content=f"ERROR: git log failed: {err or 'not a git repository'}", is_error=True)
 
         out = stdout.decode("utf-8", errors="replace").strip()
         return ToolResult(content=out if out else "No commits yet.")

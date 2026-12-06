@@ -6,6 +6,7 @@ import shutil
 from pydantic import BaseModel, Field
 
 from backend.app.security.paths import resolve_in
+from backend.app.security.scrubber import scrub_secrets
 from backend.app.tools.base import BaseTool, RiskLevel, ToolContext, ToolResult
 
 
@@ -68,7 +69,7 @@ class GrepTool(BaseTool):
 
         # Make paths relative to workspace root
         root_str = str(ctx.workspace_root)
-        clean_out = out.replace(root_str + "/", "")
+        clean_out = scrub_secrets(out.replace(root_str + "/", ""))
         return ToolResult(content=f"Matches found:\n{clean_out}")
 
     def _run_python_grep(self, ctx: ToolContext, args: GrepInput, target_path: Path) -> ToolResult:
@@ -107,7 +108,7 @@ class GrepTool(BaseTool):
                         c_lines = min(args.context_lines, 2)
                         start = max(0, idx - c_lines)
                         end = min(len(lines), idx + c_lines + 1)
-                        snippet = [f"{rel_path}:{start + j + 1}: {lines[start + j]}" for j in range(end - start)]
+                        snippet = [f"{rel_path}:{start + j + 1}: {scrub_secrets(lines[start + j])}" for j in range(end - start)]
                         matches.extend(snippet)
                         if len(matches) >= max_matches:
                             break

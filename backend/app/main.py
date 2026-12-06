@@ -9,6 +9,7 @@ from backend.app.api.v1 import api_v1_router
 from backend.app.core.config import get_settings
 from backend.app.core.logging import configure_logging, get_logger
 from backend.app.db.database import init_db
+from backend.app.version import __version__
 
 logger = get_logger("main")
 
@@ -30,7 +31,7 @@ def create_app() -> FastAPI:
 
     app = FastAPI(
         title="Chege Agent API",
-        version="0.2.0",
+        version=__version__,
         openapi_url="/api/v1/openapi.json",
         # Docs are registered manually below so Swagger UI uses our local
         # favicon instead of the cross-origin FastAPI one (blocked by CSP).
@@ -72,11 +73,19 @@ def create_app() -> FastAPI:
     # Health & Readiness probes (ENG-07)
     @app.get("/healthz", tags=["health"])
     def healthz():
-        return {"status": "ok", "version": "0.2.0"}
+        return {"status": "ok", "version": __version__}
 
     @app.get("/readyz", tags=["health"])
-    def readyz():
-        return {"status": "ready"}
+    def readyz(response: Response):
+        from sqlalchemy import text
+        from backend.app.db.database import get_db_engine
+        try:
+            with get_db_engine().connect() as conn:
+                conn.execute(text("SELECT 1"))
+            return {"status": "ready"}
+        except Exception as exc:
+            response.status_code = 503
+            return {"status": "not_ready", "detail": str(exc)}
 
     @app.get("/docs", include_in_schema=False, tags=["ui"])
     def swagger_docs():

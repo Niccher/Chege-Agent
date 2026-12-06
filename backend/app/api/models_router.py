@@ -325,12 +325,20 @@ async def select_llamacpp_model(request: SelectRequest, settings: Settings = Dep
 
 @router.delete("/llamacpp/{name}")
 async def delete_llamacpp_model(name: str, settings: Settings = Depends(get_settings)):
+    from urllib.parse import quote
+    safe_name = quote(name, safe="")
     try:
         async with httpx.AsyncClient(timeout=15) as client:
-            resp = await client.delete(control_base(settings) + "/models/" + name)
-            return resp.json()
+            resp = await client.delete(control_base(settings) + "/models/" + safe_name)
     except Exception as exc:
         raise HTTPException(503, detail=f"Model control service unavailable: {exc}")
+    try:
+        payload = resp.json()
+    except ValueError:
+        payload = {"error": resp.text[:500]}
+    if resp.status_code >= 400:
+        raise HTTPException(resp.status_code, detail=payload.get("error", "Failed to delete model"))
+    return payload
 
 
 @router.get("/ollama")

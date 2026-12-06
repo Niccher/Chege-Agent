@@ -31,8 +31,12 @@ class DockerSandbox(BaseSandbox):
         image: str = "chege-agent-sandbox-polyglot:latest",
         docker_host: str = "tcp://docker-socket-proxy:2375",
         container_prefix: str = "chege-agent-sandbox",
+        host_workspace_root: Path | None = None,
     ):
         self.workspace_root = workspace_root.resolve()
+        self.host_workspace_root = (
+            host_workspace_root.resolve() if host_workspace_root is not None else self.workspace_root
+        )
         self.project_slug = project_slug
         self.image = image
         self.docker_host = docker_host
@@ -56,11 +60,14 @@ class DockerSandbox(BaseSandbox):
             ) from exc
 
         try:
-            client = docker.DockerClient(base_url=self.docker_host, timeout=30)
+            if not self.docker_host or self.docker_host == "env":
+                client = docker.from_env(timeout=30)
+            else:
+                client = docker.DockerClient(base_url=self.docker_host, timeout=30)
             client.ping()
         except Exception as exc:
             raise DockerSandboxError(
-                f"Cannot reach the Docker sandbox proxy at {self.docker_host}: {exc}"
+                f"Cannot reach the Docker sandbox daemon ({self.docker_host}): {exc}"
             ) from exc
 
         self._client = client
@@ -88,16 +95,6 @@ class DockerSandbox(BaseSandbox):
             # 4. tmpfs with noexec,nosuid: Allows temporary file scratchpads in memory without allowing binary execution
             #    or setuid escalation from /tmp.
             # 5. mem_limit, nano_cpus, pids_limit: Thwarts fork-bombs and runaway resource exhaustion on the host.
-            host_config = client.utils.create_host_config(
-                binds={str(self.workspace_root): {"bind": "/workspace", "mode": "rw"}},
-                network_mode="none",
-                mem_limit="2g",
-                nano_cpus=2_000_000_000,
-                pids_limit=128,
-                cap_drop=["ALL"],
-                read_only=True,
-                tmpfs={"/tmp": "rw,noexec,nosuid,size=128m"},
-            )
             try:
                 container = client.containers.create(
                     image=self.image,
@@ -106,7 +103,14 @@ class DockerSandbox(BaseSandbox):
                     working_dir="/workspace",
                     user="10001:10001",
                     environment={"HOME": "/tmp", "PYTHONDONTWRITEBYTECODE": "1"},
-                    host_config=host_config,
+                    volumes={str(self.host_workspace_root): {"bind": "/workspace", "mode": "rw"}},
+                    network_mode="none",
+                    mem_limit="2g",
+                    nano_cpus=2_000_000_000,
+                    pids_limit=128,
+                    cap_drop=["ALL"],
+                    read_only=True,
+                    tmpfs={"/tmp": "rw,noexec,nosuid,size=128m"},
                     detach=True,
                 )
             except Exception as exc:

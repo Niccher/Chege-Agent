@@ -3,7 +3,8 @@
 # llamacpp.sh — manage the llama.cpp server used by Chege Agent.
 #
 # Uses official precompiled binaries (no compilation) and an OpenAI-compatible
-# endpoint on 127.0.0.1:8080 by default. This is the default provider setup.
+# endpoint on :8080 by default (binds 0.0.0.0 so Docker containers reach it via
+# host.docker.internal; set CHEGE_LLAMACPP_HOST=127.0.0.1 for native-only use).
 #
 # Usage (run from anywhere):
 #   bash scripts/llamacpp.sh start|stop|restart|status|logs|install|model|serve|select
@@ -14,7 +15,7 @@
 #   CHEGE_LLAMACPP_HOST     bind address         (default: 0.0.0.0, reachable
 #                                                 from the Docker container)
 #   CHEGE_LLAMACPP_PORT     server port          (default: 8080)
-#   CHEGE_LLAMACPP_CTX      context size         (default: 4096)
+#   CHEGE_LLAMACPP_CTX      context size         (default: 8192)
 #   CHEGE_LLAMACPP_NGL      GPU layers           (default: 0 = CPU only)
 #   CHEGE_LLAMACPP_MODEL    absolute path to a .gguf file
 # ==============================================================================
@@ -63,9 +64,13 @@ CONTROL_SCRIPT="$REPO_ROOT/scripts/modelctl.py"
 VERSION="$(cfg CHEGE_LLAMACPP_VERSION b12359)"
 HOST="$(cfg CHEGE_LLAMACPP_HOST 0.0.0.0)"
 PORT="$(cfg CHEGE_LLAMACPP_PORT 8080)"
-CTX="$(cfg CHEGE_LLAMACPP_CTX 4096)"
+CTX="$(cfg CHEGE_LLAMACPP_CTX 8192)"
 NGL="$(cfg CHEGE_LLAMACPP_NGL 0)"
 CHEGE_LLAMACPP_MODEL="$(cfg CHEGE_LLAMACPP_MODEL '')"
+
+require_cmd() {
+    command -v "$1" >/dev/null 2>&1 || err "Required tool '$1' is not installed. Install it and retry."
+}
 
 ARCH="$(uname -m)"
 case "$ARCH" in
@@ -112,6 +117,8 @@ install_binary() {
         return 0
     fi
 
+    require_cmd curl
+    require_cmd tar
     local tmp
     tmp=$(mktemp /tmp/llama-precompiled.XXXXXX.tar.gz)
     info "Downloading official precompiled llama.cpp build: ${BOLD}${ASSET}${RESET}"
@@ -165,6 +172,7 @@ resolve_model() {
         echo "$target"; return 0
     fi
 
+    require_cmd curl
     info "No local GGUF found; downloading the default Qwen2.5-1.5B model (~1.1 GB)."
     curl -fSL --retry 3 --max-time 1800 -o "$target" "$FALLBACK_MODEL_URL" \
         || { rm -f "$target"; err "Failed to download the default model"; }
@@ -289,9 +297,20 @@ start_modelctl() {
     [ -f "$MODELCTL_PID_FILE" ] && rm -f "$MODELCTL_PID_FILE"
     # setsid fully detaches from the launching shell's process group, so the
     # service survives when deploy.sh (or an agent shell) exits.
-    local python_bin; python_bin=$(command -v python3)
-    [ -x "$REPO_ROOT/py-env/bin/python" ] && python_bin="$REPO_ROOT/py-env/bin/python"
-    setsid nohup "$python_bin" "$CONTROL_SCRIPT" > "$MODELCTL_LOG" 2>&1 &
+    local python_bin=""
+    if [ -x "$REPO_ROOT/py-env/bin/python" ]; then
+        python_bin="$REPO_ROOT/py-env/bin/python"
+    elif command -v python3 >/dev/null 2>&1; then
+        python_bin=$(command -v python3)
+    else
+        warn "python3 not found; model control service unavailable."
+        return 0
+    fi
+    if command -v setsid >/dev/null 2>&1; then
+        setsid nohup "$python_bin" "$CONTROL_SCRIPT" > "$MODELCTL_LOG" 2>&1 &
+    else
+        nohup "$python_bin" "$CONTROL_SCRIPT" > "$MODELCTL_LOG" 2>&1 &
+    fi
     echo $! > "$MODELCTL_PID_FILE"
     sleep 1
     if modelctl_running; then

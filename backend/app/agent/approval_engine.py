@@ -114,9 +114,16 @@ class ApprovalEngine:
             reason=f"High-risk action ({tool.risk.value}) requires explicit confirmation",
         )
 
-    def create_pending_tool_call(self, run_id: str, tool: BaseTool, args: dict[str, Any]) -> ToolCall:
+    def create_pending_tool_call(
+        self,
+        run_id: str,
+        tool: BaseTool,
+        args: dict[str, Any],
+        llm_call_id: str | None = None,
+    ) -> ToolCall:
         tc = ToolCall(
             run_id=run_id,
+            llm_call_id=llm_call_id,
             tool_name=tool.name,
             arguments_json=json.dumps(args),
             status="pending",

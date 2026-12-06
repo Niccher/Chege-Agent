@@ -60,7 +60,12 @@ def has_grant(db: Session, run_id: str, tool_name: str) -> bool:
         )
     ).all()
     for row in rows:
-        if row.expires_at is None or row.expires_at > now:
+        if row.expires_at is None:
+            return True
+        expires = row.expires_at
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        if expires > now:
             return True
     return False
 

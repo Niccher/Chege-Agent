@@ -5,6 +5,7 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 from backend.app.db.models import Event
+from backend.app.security.scrubber import scrub_object
 
 
 class EventManager:
@@ -17,7 +18,7 @@ class EventManager:
         self._subscribers: Dict[str, List[asyncio.Queue]] = {}
 
     def subscribe(self, run_id: str) -> asyncio.Queue:
-        q: asyncio.Queue = asyncio.Queue()
+        q: asyncio.Queue = asyncio.Queue(maxsize=1000)
         if run_id not in self._subscribers:
             self._subscribers[run_id] = []
         self._subscribers[run_id].append(q)
@@ -37,7 +38,7 @@ class EventManager:
         roll back and recompute, so a process restart can never desync SSE
         sequence numbers (unlike the old in-memory counter).
         """
-        payload_str = json.dumps(payload)
+        payload_str = json.dumps(scrub_object(payload))
         evt: Event | None = None
         for attempt in range(5):
             try:
@@ -60,10 +61,18 @@ class EventManager:
                     raise
         assert evt is not None
 
-        # Notify active subscriber queues
+        # Notify active subscriber queues without letting a stalled client block emit.
         if run_id in self._subscribers:
             for q in list(self._subscribers[run_id]):
-                await q.put(evt)
+                if q.full():
+                    try:
+                        q.get_nowait()
+                    except asyncio.QueueEmpty:
+                        pass
+                try:
+                    q.put_nowait(evt)
+                except asyncio.QueueFull:
+                    pass
 
         return evt
 

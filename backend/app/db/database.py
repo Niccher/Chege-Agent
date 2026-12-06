@@ -84,11 +84,32 @@ def _ensure_event_sequence_integrity(engine) -> None:
             logger.warning(f"Could not create event sequence index: {exc}")
 
 
+def _ensure_column_migrations(engine) -> None:
+    """Safely add newly introduced columns to existing databases."""
+    from sqlalchemy import inspect as sa_inspect, text
+
+    inspector = sa_inspect(engine)
+    migrations = [
+        ("runs", "policy_mode", "VARCHAR DEFAULT 'auto_edit'"),
+        ("tool_calls", "llm_call_id", "VARCHAR"),
+    ]
+    for table, column, ddl_type in migrations:
+        try:
+            existing_cols = {c["name"] for c in inspector.get_columns(table)}
+        except Exception:
+            continue
+        if column not in existing_cols:
+            with engine.begin() as conn:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl_type}"))
+            logger.info(f"Migrated schema: added {table}.{column}")
+
+
 def init_db() -> None:
     """Initialize database tables."""
     engine = get_db_engine()
     logger.info("Initializing database tables...")
     SQLModel.metadata.create_all(engine)
+    _ensure_column_migrations(engine)
     _ensure_event_sequence_integrity(engine)
     logger.info("Database initialized successfully.")
 

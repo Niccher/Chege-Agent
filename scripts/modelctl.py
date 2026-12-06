@@ -241,8 +241,11 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _body(self) -> dict:
-        length = int(self.headers.get("Content-Length") or 0)
-        if not length:
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return {}
+        if length <= 0 or length > 1024 * 1024:
             return {}
         try:
             return json.loads(self.rfile.read(length).decode("utf-8"))
@@ -316,7 +319,6 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         partial = target.with_suffix(target.suffix + ".part")
-        token_config = None
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
@@ -324,39 +326,37 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
         try:
-            cmd = ["curl", "-fSL", "--proto", "=http,https", "--retry", "2", "--max-time", str(DOWNLOAD_TIMEOUT),
-                   "-o", str(partial), url]
+            import urllib.request
+            from urllib.parse import urljoin
+
+            class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+                def redirect_request(self, req, fp, code, msg, headers, newurl):
+                    resolved = urljoin(req.full_url, newurl)
+                    validate_download_url(resolved)
+                    return super().redirect_request(req, fp, code, msg, headers, resolved)
+
+            opener = urllib.request.build_opener(_SafeRedirectHandler())
+            headers = {"User-Agent": "ChegeModelctl/1.0"}
             if token:
-                # Put the token in a 0600 curl config instead of argv so it does
-                # not appear in the process list.
-                token_config = MODEL_DIR / f".hf-download-{os.getpid()}-{time.time_ns()}.curlrc"
-                token_config.write_text(f'header = "Authorization: Bearer {token}"\n', encoding="utf-8")
-                os.chmod(token_config, 0o600)
-                cmd = [
-                    "curl", "-fSL", "--proto", "=http,https", "--retry", "2", "--max-time", str(DOWNLOAD_TIMEOUT),
-                    "--config", str(token_config), "-o", str(partial), url,
-                ]
-            proc = subprocess.Popen(
-                cmd,
-                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-            )
+                headers["Authorization"] = f"Bearer {token}"
+            req = urllib.request.Request(url, headers=headers)
+
             started = time.monotonic()
             last_report = 0.0
-            while proc.poll() is None:
-                if time.monotonic() - started > DOWNLOAD_TIMEOUT:
-                    proc.kill()
-                    raise TimeoutError("download timed out")
-                if time.monotonic() - last_report > 0.6:
-                    downloaded = partial.stat().st_size if partial.exists() else 0
-                    self._sse({"status": "downloading", "name": name, "downloaded": downloaded})
-                    last_report = time.monotonic()
-                time.sleep(0.2)
-
-            stderr = proc.stderr.read().decode("utf-8", "replace") if proc.stderr else ""
-            if proc.returncode != 0:
-                partial.unlink(missing_ok=True)
-                self._sse({"status": "error", "message": (stderr.strip()[-500:] or "download failed")})
-                return
+            downloaded = 0
+            with opener.open(req, timeout=60) as resp, partial.open("wb") as out_fh:
+                while True:
+                    if time.monotonic() - started > DOWNLOAD_TIMEOUT:
+                        raise TimeoutError("download timed out")
+                    chunk = resp.read(256 * 1024)
+                    if not chunk:
+                        break
+                    out_fh.write(chunk)
+                    downloaded += len(chunk)
+                    now = time.monotonic()
+                    if now - last_report > 0.6:
+                        self._sse({"status": "downloading", "name": name, "downloaded": downloaded})
+                        last_report = now
 
             with partial.open("rb") as fh:
                 if fh.read(4) != GGUF_MAGIC:
@@ -370,12 +370,6 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:
             partial.unlink(missing_ok=True)
             self._sse({"status": "error", "message": str(exc)})
-        finally:
-            if token_config is not None:
-                try:
-                    token_config.unlink(missing_ok=True)
-                except OSError:
-                    pass
 
     def _select(self, payload: dict) -> None:
         raw = str(payload.get("path", "")).strip()

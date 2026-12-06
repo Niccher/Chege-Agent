@@ -183,15 +183,8 @@ class RunManager:
                 CheckpointManager.create_checkpoint(workspace_root, run_id, project_rec.id, db)
 
                 sandbox = self.sandbox_factory(workspace_root, project_rec.slug)
-                approval_engine = ApprovalEngine(db, project_rec.id, policy_mode, run_id=run_id)
-                tool_ctx = ToolContext(
-                    project_slug=project_rec.slug,
-                    workspace_root=workspace_root,
-                    session_id=session_id,
-                    run_id=run_id,
-                    sandbox=sandbox,
-                    db=db,
-                )
+                project_id = project_rec.id
+                project_slug = project_rec.slug
 
             for step in range(max_steps):
                 if cancel_evt.is_set():
@@ -403,8 +396,22 @@ class RunManager:
                         {"phase": "evaluating", "label": "Planning tool calls", "step": step + 1, "max_steps": max_steps},
                     )
 
-                    # Evaluate approvals and loop guards for each proposed call
+                    # Build step-scoped ApprovalEngine and ToolContext bound to the active DB session.
+                    approval_engine = ApprovalEngine(db, project_id, policy_mode, run_id=run_id)
+                    tool_ctx = ToolContext(
+                        project_slug=project_slug,
+                        workspace_root=workspace_root,
+                        session_id=session_id,
+                        run_id=run_id,
+                        sandbox=sandbox,
+                        db=db,
+                    )
+
+                    # Evaluate approvals and loop guards for each proposed call.
+                    # Partition into auto-approved calls (executed now) and calls requiring
+                    # user approval (paused after safe calls complete so nothing is dropped).
                     pending_proposals = []
+                    auto_approved_calls = []
                     for tc in effective_tool_calls:
                         fn = tc.get("function", {})
                         fn_name = fn.get("name", "")
@@ -440,6 +447,8 @@ class RunManager:
                         except StalledExecutionError as se:
                             run = db.get(Run, run_id)
                             run.status = "stalled"
+                            run.completed_at = utc_now()
+                            run.duration_ms = _elapsed_ms_since(run.created_at)
                             db.add(run)
                             db.commit()
                             await self.event_mgr.emit(db, run_id, "run.failed", {"error": str(se)})
@@ -448,7 +457,9 @@ class RunManager:
                         # Evaluate approval
                         decision = approval_engine.evaluate(tool_instance, fn_args)
                         if decision.requires_approval:
-                            pending_record = approval_engine.create_pending_tool_call(run_id, tool_instance, fn_args)
+                            pending_record = approval_engine.create_pending_tool_call(
+                                run_id, tool_instance, fn_args, llm_call_id=tc_id
+                            )
                             pending_proposals.append({
                                 "id": pending_record.id,
                                 "tool": fn_name,
@@ -456,39 +467,12 @@ class RunManager:
                                 "risk": tool_instance.risk.value,
                                 "reason": decision.reason,
                             })
+                        else:
+                            auto_approved_calls.append((tool_instance, fn_name, fn_args, tc_id))
 
-                    if pending_proposals:
-                        # Halt loop and wait for user approval (AGT-07)
-                        run = db.get(Run, run_id)
-                        run.status = "awaiting_approval"
-                        db.add(run)
-                        db.commit()
-                        await self.event_mgr.emit(
-                            db, run_id, "run.phase",
-                            {"phase": "awaiting_approval", "label": "Waiting for your approval", "step": step + 1, "max_steps": max_steps},
-                        )
-                        await self.event_mgr.emit(
-                            db, run_id, "tool.approval_required", {"pending": pending_proposals}
-                        )
-                        return
-
-                    # All tool calls safe to execute automatically!
-                    for tc in effective_tool_calls:
-                        fn = tc.get("function", {})
-                        fn_name = fn.get("name", "")
-                        fn_args = fn.get("arguments", {})
-                        tc_id = tc.get("id") or str(fn_name)
-
-                        if isinstance(fn_args, str):
-                            try:
-                                fn_args = json.loads(fn_args)
-                            except Exception:
-                                fn_args = {}
-
-                        tool_instance = self.registry.get(fn_name)
-                        if not tool_instance:
-                            continue
-
+                    # Execute all auto-approved tool calls first (even when other calls in the
+                    # same turn require approval, so no tool_call_id is left orphaned).
+                    for tool_instance, fn_name, fn_args, tc_id in auto_approved_calls:
                         # Execution-time guard: text-protocol tool calls that
                         # were never in the advertised schema must still be
                         # refused when the tool is disabled.
@@ -507,6 +491,7 @@ class RunManager:
                         # calls, so GET /runs/{id} is a complete audit trail.
                         tool_record = ToolCall(
                             run_id=run_id,
+                            llm_call_id=tc_id,
                             tool_name=fn_name,
                             arguments_json=json.dumps(fn_args),
                             status="executing",
@@ -524,17 +509,24 @@ class RunManager:
                             db, run_id, "tool.started", {"tool": fn_name, "arguments": fn_args}
                         )
 
+                        stalled_err: StalledExecutionError | None = None
                         try:
                             args_obj = tool_instance.args_model(**fn_args)
                             result = await tool_instance.run(tool_ctx, args_obj)
                         except Exception as ex:
                             result_str = f"ERROR executing {fn_name}: {str(ex)}"
-                            loop_guard.record_result(is_error=True)
+                            try:
+                                loop_guard.record_result(is_error=True)
+                            except StalledExecutionError as se:
+                                stalled_err = se
                             tool_record.status = "failed"
                             tool_record.error = result_str
                         else:
                             result_str = result.content
-                            loop_guard.record_result(is_error=result.is_error)
+                            try:
+                                loop_guard.record_result(is_error=result.is_error)
+                            except StalledExecutionError as se:
+                                stalled_err = se
                             tool_record.status = "failed" if result.is_error else "completed"
                         tool_record.result = result_str
                         db.add(tool_record)
@@ -553,6 +545,31 @@ class RunManager:
                         await self.event_mgr.emit(
                             db, run_id, "tool.completed", {"tool": fn_name, "result": result_str[:400]}
                         )
+
+                        if stalled_err is not None:
+                            run = db.get(Run, run_id)
+                            run.status = "stalled"
+                            run.completed_at = utc_now()
+                            run.duration_ms = _elapsed_ms_since(run.created_at)
+                            db.add(run)
+                            db.commit()
+                            await self.event_mgr.emit(db, run_id, "run.failed", {"error": str(stalled_err)})
+                            return
+
+                    if pending_proposals:
+                        # Halt loop and wait for user approval (AGT-07)
+                        run = db.get(Run, run_id)
+                        run.status = "awaiting_approval"
+                        db.add(run)
+                        db.commit()
+                        await self.event_mgr.emit(
+                            db, run_id, "run.phase",
+                            {"phase": "awaiting_approval", "label": "Waiting for your approval", "step": step + 1, "max_steps": max_steps},
+                        )
+                        await self.event_mgr.emit(
+                            db, run_id, "tool.approval_required", {"pending": pending_proposals}
+                        )
+                        return
 
             # Reached max steps limit
             with Session(engine, expire_on_commit=False) as db:
@@ -661,9 +678,10 @@ class RunManager:
                 edited_args = item.get("arguments")
 
                 tc = db.get(ToolCall, call_id)
-                if not tc:
+                if not tc or tc.run_id != run_id or tc.status != "pending":
                     continue
 
+                tool_call_ref = tc.llm_call_id or tc.id
                 tool_instance = self.registry.get(tc.tool_name)
 
                 if action == "approve":
@@ -677,7 +695,7 @@ class RunManager:
                             session_id=session_rec.id,
                             role="tool",
                             tool_name=tc.tool_name,
-                            tool_call_id=tc.id,
+                            tool_call_id=tool_call_ref,
                             content=res_content,
                         )
                         db.add(tool_msg)
@@ -713,7 +731,7 @@ class RunManager:
                             args_obj = tool_instance.args_model(**args_to_use)
                             result = await tool_instance.run(tool_ctx, args_obj)
                             res_content = result.content
-                            tc.status = "completed"
+                            tc.status = "failed" if result.is_error else "completed"
                         except Exception as ex:
                             res_content = f"ERROR: {str(ex)}"
                             tc.status = "failed"
@@ -729,7 +747,7 @@ class RunManager:
                         session_id=session_rec.id,
                         role="tool",
                         tool_name=tc.tool_name,
-                        tool_call_id=tc.id,
+                        tool_call_id=tool_call_ref,
                         content=res_content,
                     )
                     db.add(tool_msg)
@@ -742,13 +760,14 @@ class RunManager:
                         session_id=session_rec.id,
                         role="tool",
                         tool_name=tc.tool_name,
-                        tool_call_id=tc.id,
+                        tool_call_id=tool_call_ref,
                         content="ERROR: User denied execution of this tool call.",
                     )
                     db.add(tool_msg)
                     db.commit()
 
             # Set run back to running and resume loop
+            effective_policy = policy_mode or run.policy_mode or "auto_edit"
             run.status = "running"
             db.add(run)
             db.commit()
@@ -762,7 +781,7 @@ class RunManager:
                 user_prompt=None,  # continuing existing conversation
                 model_name=model_name,
                 max_steps=settings.max_steps,
-                policy_mode=policy_mode,
+                policy_mode=effective_policy,
                 cancel_evt=cancel_evt,
                 # No provider_name: _execute_loop reuses self._providers[run_id]
                 provider_name=None,

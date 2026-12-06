@@ -1,10 +1,22 @@
 import json
 import os
+import sys
+import threading
+import uuid
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_SETTINGS_WRITE_LOCK = threading.Lock()
+
+
+def _default_base_dir() -> Path:
+    """Resolve the read-only bundle root (supports PyInstaller _MEIPASS)."""
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(sys._MEIPASS)
+    return Path(__file__).resolve().parent.parent.parent.parent
 
 from backend.app.core.provider_catalog import (
     cloud_provider_catalog,
@@ -40,7 +52,7 @@ WRITABLE_SETTING_KEYS = (
 # Settings that are host/deployment controlled. The UI shows them for
 # reference but must never write them from the browser.
 READ_ONLY_SETTING_KEYS = (
-    "host", "port", "data_dir", "workdir", "logs_dir", "database_url",
+    "host", "port", "data_dir", "workdir", "host_workdir", "logs_dir", "database_url",
     "projects_dir", "docker_socket_proxy",
     "default_sandbox_image", "llamacpp_control_url",
 )
@@ -58,7 +70,7 @@ class Settings(BaseSettings):
     port: int = 8000
 
     # Base Directories
-    base_dir: Path = Field(default_factory=lambda: Path(__file__).resolve().parent.parent.parent.parent)
+    base_dir: Path = Field(default_factory=_default_base_dir)
     data_dir: Path = Path("./data")
     workdir: Path = Path("./workdir")
     logs_dir: Path = Path("./logs")
@@ -66,6 +78,10 @@ class Settings(BaseSettings):
     # installs keep their projects. Compose must add a matching bind mount when
     # pointing this at a different host folder.
     projects_dir: Path | None = None
+    # Host-side path corresponding to workdir when running inside Docker, so
+    # sibling sandbox containers created via docker-socket-proxy bind-mount the
+    # real host folder rather than a container-only `/app/workdir` path.
+    host_workdir: Path | None = None
 
     # Database. Empty/None => embedded SQLite in data_dir. Set to a
     # postgresql+psycopg://... DSN to use the optional Postgres container.
@@ -117,7 +133,7 @@ class Settings(BaseSettings):
 
     # Runner-specific options. Only values the provider actually sends are
     # exposed; host-side llama.cpp flags require scripts/llamacpp.sh restart.
-    llamacpp_ctx: int = 4096          # detected llama-server n_ctx (restart required)
+    llamacpp_ctx: int = 8192          # detected llama-server n_ctx (restart required)
     ollama_num_ctx: int = 8192
     ollama_keep_alive: str = "15m"
     openai_max_tokens: int | None = None
@@ -133,6 +149,12 @@ class Settings(BaseSettings):
         """Resolve a project slug to a contained workspace directory."""
         from backend.app.security.paths import resolve_in
         return resolve_in(self.projects_dir or self.workdir, slug)
+
+    def host_project_root(self, slug: str) -> Path:
+        """Resolve a project slug to the host-visible workspace path for Docker bind mounts."""
+        from backend.app.security.paths import resolve_in
+        base = self.host_workdir or self.projects_dir or self.workdir
+        return resolve_in(base, slug)
 
     def provider_profile(self, provider_id: str | None) -> dict[str, Any]:
         """Resolve a cloud provider's effective endpoint, token and model.
@@ -238,32 +260,40 @@ class Settings(BaseSettings):
                     continue
 
     def save_settings(self, updates: dict[str, Any]) -> Path:
-        """Atomically persist console-editable defaults (including API keys)."""
+        """Atomically persist console-editable defaults (including API keys) with 0600 mode."""
         path = self.settings_file()
         path.parent.mkdir(parents=True, exist_ok=True)
-        saved: dict[str, Any] = {}
-        try:
-            loaded = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                saved = loaded
-        except (OSError, ValueError, TypeError):
-            pass
+        with _SETTINGS_WRITE_LOCK:
+            saved: dict[str, Any] = {}
+            try:
+                loaded = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    saved = loaded
+            except (OSError, ValueError, TypeError):
+                pass
 
-        for key in WRITABLE_SETTING_KEYS:
-            if key not in updates:
-                continue
-            if updates[key] is None:
-                saved.pop(key, None)
-            else:
-                saved[key] = updates[key]
+            for key in WRITABLE_SETTING_KEYS:
+                if key not in updates:
+                    continue
+                if updates[key] is None:
+                    saved.pop(key, None)
+                else:
+                    saved[key] = updates[key]
 
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(json.dumps(saved, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        try:
-            os.chmod(tmp, 0o600)
-        except OSError:
-            pass
-        tmp.replace(path)
+            payload = json.dumps(saved, indent=2, sort_keys=True) + "\n"
+            tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
+            fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(payload)
+            except Exception:
+                tmp.unlink(missing_ok=True)
+                raise
+            try:
+                os.chmod(tmp, 0o600)
+            except OSError:
+                pass
+            tmp.replace(path)
         return path
 
     def clear_saved_settings(self) -> bool:

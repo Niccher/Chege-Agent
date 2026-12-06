@@ -34,3 +34,41 @@ async def test_docker_sandbox_fails_loudly_when_proxy_is_unreachable(tmp_path, m
 
     with pytest.raises(DockerSandboxError, match="proxy down"):
         await sandbox._ensure_container()
+
+
+def test_docker_sandbox_creates_container_with_valid_kwargs_and_host_path(tmp_path):
+    from docker.errors import NotFound
+
+    created_kwargs = {}
+
+    class FakeContainer:
+        status = "created"
+        started = False
+
+        def start(self):
+            self.started = True
+            self.status = "running"
+
+    class FakeContainers:
+        def get(self, name):
+            raise NotFound("not found")
+
+        def create(self, **kwargs):
+            created_kwargs.update(kwargs)
+            return FakeContainer()
+
+    class FakeClient:
+        containers = FakeContainers()
+
+    host_dir = tmp_path / "host-workdir" / "demo"
+    host_dir.mkdir(parents=True)
+    sandbox = DockerSandbox(tmp_path, "demo", host_workspace_root=host_dir)
+
+    container = sandbox._find_or_create_container(FakeClient())
+
+    assert container.started is True
+    assert "host_config" not in created_kwargs
+    assert created_kwargs["volumes"] == {str(host_dir.resolve()): {"bind": "/workspace", "mode": "rw"}}
+    assert created_kwargs["network_mode"] == "none"
+    assert created_kwargs["read_only"] is True
+    assert created_kwargs["cap_drop"] == ["ALL"]

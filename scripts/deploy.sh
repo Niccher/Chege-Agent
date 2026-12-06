@@ -225,17 +225,22 @@ sync_env() {
 
     set_env "CHEGE_HOST" "$host"
     set_env "CHEGE_PORT" "$(get_env CHEGE_PORT 8000)"
+    set_env "CHEGE_HOST_WORKDIR" "$PWD/workdir"
     set_env "DEPLOY_POSTGRES" "$WITH_POSTGRES"
     set_env "DEPLOY_LLAMACPP" "$WITH_LLAMACPP"
     set_env "DEPLOY_OLLAMA" "$WITH_OLLAMA"
 
-    # llama.cpp is the default provider. --with-ollama switches to Ollama.
+    # Respect an existing cloud provider in .env unless the user explicitly passed
+    # --with-ollama or --with-llamacpp.
+    local current_provider; current_provider=$(get_env CHEGE_DEFAULT_PROVIDER "llama_cpp")
     if [ "$WITH_OLLAMA" = true ]; then
         set_env "CHEGE_DEFAULT_PROVIDER" "ollama"
         log "Provider: Ollama on host :11434"
-    else
+    elif [ "$WITH_LLAMACPP" = true ] || [ "$current_provider" = "llama_cpp" ] || [ -z "$current_provider" ]; then
         set_env "CHEGE_DEFAULT_PROVIDER" "llama_cpp"
         log "Provider: llama.cpp on host :8080 (precompiled binary)"
+    else
+        log "Provider: keeping configured CHEGE_DEFAULT_PROVIDER=${current_provider}"
     fi
 
     if [ "$LOCAL_SANDBOX" = true ]; then
@@ -351,7 +356,12 @@ wait_for_health() {
     printf "   Waiting for Chege Agent /healthz"
     local healthy=false
     for _ in $(seq 1 40); do
-        local code; code=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:${port}/healthz" 2>/dev/null || echo "000")
+        local code="000"
+        if command -v curl >/dev/null 2>&1; then
+            code=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:${port}/healthz" 2>/dev/null || echo "000")
+        elif command -v python3 >/dev/null 2>&1; then
+            code=$(python3 -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:${port}/healthz', timeout=2).status)" 2>/dev/null || echo "000")
+        fi
         if [ "$code" = "200" ]; then healthy=true; break; fi
         printf "."; sleep 2
     done
