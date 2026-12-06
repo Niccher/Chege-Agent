@@ -50,7 +50,7 @@
                 shell-free commands (<code>pytest</code>, <code>git status</code>, …). Deletes, commits, process kills,
                 network and other shell commands require confirmation. <code>ask_all</code> asks before every tool, and
                 <code>full_auto</code> skips risk-based prompts — but neither can bypass tool governance below.</p>
-              <h6><i class="fas fa-wrench"></i> Tool governance <span class="chege-status-badge is-ok">Shipped</span></h6>
+              <h6><i class="fas fa-wrench"></i> Tool governance <span class="chege-status-badge is-ok">Enforced</span></h6>
               <p class="text-muted">Every tool has an <code>enabled</code> flag and a <code>grant_mode</code>
                 (<code>none</code> or <code>prompt_once</code>). Disabled tools are removed from the tool schemas sent to
                 the model <em>and</em> blocked again at execution time — a text-protocol tool-call injection cannot bypass

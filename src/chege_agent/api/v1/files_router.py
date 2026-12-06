@@ -268,9 +268,86 @@ def get_workspace_diff(
         raise HTTPException(status_code=404, detail="Project not found")
 
     work_dir = settings.project_root(project_slug)
-    # Non-destructive diff (TL-09)
+    # 1. Tracked changes (staged + unstaged vs HEAD)
+    diff_parts: list[str] = []
     res = subprocess.run(["git", "diff", "HEAD"], cwd=work_dir, capture_output=True, text=True)
-    return {"diff": res.stdout}
+    if res.returncode == 0 and res.stdout.strip():
+        diff_parts.append(res.stdout.rstrip())
+
+    # 2. Untracked new files (git diff HEAD ignores newly created untracked files!)
+    untracked_res = subprocess.run(
+        ["git", "ls-files", "--others", "--exclude-standard"],
+        cwd=work_dir,
+        capture_output=True,
+        text=True,
+    )
+    if untracked_res.returncode == 0:
+        for rel in [ln.strip() for ln in untracked_res.stdout.splitlines() if ln.strip()]:
+            if rel.startswith(".chege/uploads/"):
+                continue
+            try:
+                fpath = resolve_in(work_dir, rel)
+                if not fpath.is_file():
+                    continue
+                raw = fpath.read_bytes()
+                if b"\x00" in raw[:4096]:
+                    diff_parts.append(
+                        f"diff --git a/{rel} b/{rel}\nnew file mode 100644\nBinary file {rel} ({len(raw)} bytes)"
+                    )
+                else:
+                    text = raw.decode("utf-8", errors="replace")
+                    lines = text.splitlines()
+                    preview_lines = lines[:200]
+                    body = "\n".join(f"+{ln}" for ln in preview_lines)
+                    if len(lines) > 200:
+                        body += f"\n+... ({len(lines) - 200} more lines)"
+                    diff_parts.append(
+                        f"diff --git a/{rel} b/{rel}\nnew file mode 100644\n--- /dev/null\n+++ b/{rel}\n"
+                        f"@@ -0,0 +1,{len(lines)} @@\n{body}"
+                    )
+            except Exception:
+                continue
+
+    # 3. Structured pending changes from git status --porcelain
+    changed_files: list[dict[str, str]] = []
+    status_res = subprocess.run(["git", "status", "--porcelain"], cwd=work_dir, capture_output=True, text=True)
+    if status_res.returncode == 0:
+        for line in status_res.stdout.splitlines():
+            if len(line) < 4:
+                continue
+            code = line[:2].strip()
+            path = line[3:].strip()
+            if path.startswith(".chege/uploads/"):
+                continue
+            if code == "??":
+                kind = "untracked"
+            elif "D" in code:
+                kind = "deleted"
+            elif "A" in code:
+                kind = "added"
+            else:
+                kind = "modified"
+            changed_files.append({"code": code, "status": kind, "path": path})
+
+    # 4. Recent commit history from git log
+    recent_commits: list[dict[str, str]] = []
+    log_res = subprocess.run(
+        ["git", "log", "-n", "10", "--format=%h%x1f%s%x1f%cI"],
+        cwd=work_dir,
+        capture_output=True,
+        text=True,
+    )
+    if log_res.returncode == 0:
+        for line in log_res.stdout.splitlines():
+            parts = line.split("\x1f")
+            if len(parts) == 3:
+                recent_commits.append({"hash": parts[0], "message": parts[1], "date": parts[2]})
+
+    return {
+        "diff": "\n\n".join(diff_parts),
+        "changed_files": changed_files,
+        "recent_commits": recent_commits,
+    }
 
 
 @router.post("/commit")

@@ -2,17 +2,18 @@
 (function () {
   const $ = (id) => document.getElementById(id);
   let tools = [];
+  let activityRows = [];
   let riskFilter = 'all';
 
   const RISK_LABEL = {
-    read: { text: 'Read', cls: 'bg-info' },
-    write: { text: 'Write', cls: 'bg-primary' },
-    exec: { text: 'Exec', cls: 'bg-warning' },
+    read: { text: 'Read', cls: 'bg-info', tip: 'Read-only inspection inside the project workspace' },
+    write: { text: 'Write', cls: 'bg-primary', tip: 'Creates, modifies, or removes workspace files' },
+    exec: { text: 'Exec', cls: 'bg-warning', tip: 'Runs shell commands, processes, or package installs in the isolated sandbox' },
   };
 
   function badge(risk) {
-    const meta = RISK_LABEL[risk] || { text: risk || 'read', cls: 'bg-secondary' };
-    return `<span class="badge ${meta.cls}">${Chege.escapeHtml(meta.text)}</span>`;
+    const meta = RISK_LABEL[risk] || { text: risk || 'read', cls: 'bg-secondary', tip: 'Tool risk category' };
+    return `<span class="badge ${meta.cls}" title="${Chege.escapeHtml(meta.tip)}">${Chege.escapeHtml(meta.text)}</span>`;
   }
 
   function render() {
@@ -113,25 +114,78 @@
   }
 
   function statusBadge(status) {
-    const meta = status === 'completed'
+    const st = String(status || '').toLowerCase();
+    const meta = st === 'completed'
       ? { cls: 'bg-success', label: 'Completed' }
-      : status === 'error'
-        ? { cls: 'bg-danger', label: 'Error' }
-        : { cls: 'bg-secondary', label: status || 'Running' };
+      : (st === 'error' || st === 'failed')
+        ? { cls: 'bg-danger', label: st === 'failed' ? 'Failed' : 'Error' }
+        : st === 'rejected'
+          ? { cls: 'bg-warning text-dark', label: 'Rejected' }
+          : { cls: 'bg-secondary', label: status || 'Running' };
     return `<span class="badge ${meta.cls}">${Chege.escapeHtml(meta.label)}</span>`;
   }
 
-  function renderActivity(data) {
-    const rows = data.activity || [];
+  function populateActivityFilterOptions(rows) {
+    const projSel = $('activity-filter-project');
+    const toolSel = $('activity-filter-tool');
+    if (projSel) {
+      const cur = projSel.value;
+      const projects = Array.from(new Set(rows.map((r) => r.project_slug || r.project_name || '').filter(Boolean))).sort();
+      projSel.innerHTML = '<option value="">All projects</option>' +
+        projects.map((p) => `<option value="${Chege.escapeHtml(p)}">${Chege.escapeHtml(p)}</option>`).join('');
+      if (projects.includes(cur)) projSel.value = cur;
+    }
+    if (toolSel) {
+      const cur = toolSel.value;
+      const toolNames = Array.from(new Set(rows.map((r) => r.tool || '').filter(Boolean))).sort();
+      toolSel.innerHTML = '<option value="">All tools</option>' +
+        toolNames.map((t) => `<option value="${Chege.escapeHtml(t)}">${Chege.escapeHtml(t)}</option>`).join('');
+      if (toolNames.includes(cur)) toolSel.value = cur;
+    }
+  }
+
+  function renderFilteredActivity() {
     const body = $('tool-activity-body');
     const summary = $('activity-summary');
-    if (!rows.length) {
+    if (!activityRows.length) {
       summary.textContent = 'No tool calls recorded yet.';
       body.innerHTML = '<tr><td colspan="5" class="text-muted small">Run the agent and its tool calls will appear here automatically.</td></tr>';
       return;
     }
-    summary.textContent = `${rows.length} recent tool call${rows.length === 1 ? '' : 's'} · newest first`;
-    body.innerHTML = rows.map((row) => {
+
+    const fProject = ($('activity-filter-project')?.value || '').trim();
+    const fTool = ($('activity-filter-tool')?.value || '').trim();
+    const fThread = ($('activity-filter-thread')?.value || '').toLowerCase().trim();
+    const fResult = ($('activity-filter-result')?.value || '').trim().toLowerCase();
+
+    const filtered = activityRows.filter((row) => {
+      if (fProject && (row.project_slug || row.project_name || '') !== fProject) return false;
+      if (fTool && (row.tool || '') !== fTool) return false;
+      if (fThread) {
+        const hay = `${row.session_title || ''} ${row.session_id || ''}`.toLowerCase();
+        if (!hay.includes(fThread)) return false;
+      }
+      if (fResult) {
+        const st = String(row.status || '').toLowerCase();
+        if (fResult === 'error') {
+          if (st !== 'error' && st !== 'failed') return false;
+        } else if (st !== fResult) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    summary.textContent = filtered.length === activityRows.length
+      ? `${activityRows.length} recent tool call${activityRows.length === 1 ? '' : 's'} · newest first`
+      : `Showing ${filtered.length} of ${activityRows.length} recent tool calls · newest first`;
+
+    if (!filtered.length) {
+      body.innerHTML = '<tr><td colspan="5" class="text-muted small">No tool calls match the current filters.</td></tr>';
+      return;
+    }
+
+    body.innerHTML = filtered.map((row) => {
       const project = `${Chege.escapeHtml(row.project_name || row.project_slug || '—')} / ${Chege.escapeHtml(row.session_title || '—')}`;
       const result = row.result_preview
         ? `<div class="small text-muted mt-1">${Chege.escapeHtml(row.result_preview)}</div>`
@@ -147,9 +201,15 @@
     }).join('');
   }
 
+  function renderActivity(data) {
+    activityRows = data.activity || [];
+    populateActivityFilterOptions(activityRows);
+    renderFilteredActivity();
+  }
+
   async function loadActivity() {
     try {
-      const data = await Chege.api('/activity/tools?limit=80');
+      const data = await Chege.api('/activity/tools?limit=200');
       renderActivity(data);
     } catch (e) {
       $('activity-summary').textContent = 'Could not load tool activity: ' + e.message;
@@ -297,6 +357,17 @@
       render();
     });
     $('refresh-activity').addEventListener('click', loadActivity);
+    $('activity-filter-project')?.addEventListener('change', renderFilteredActivity);
+    $('activity-filter-tool')?.addEventListener('change', renderFilteredActivity);
+    $('activity-filter-thread')?.addEventListener('input', renderFilteredActivity);
+    $('activity-filter-result')?.addEventListener('change', renderFilteredActivity);
+    $('activity-filter-clear')?.addEventListener('click', () => {
+      if ($('activity-filter-project')) $('activity-filter-project').value = '';
+      if ($('activity-filter-tool')) $('activity-filter-tool').value = '';
+      if ($('activity-filter-thread')) $('activity-filter-thread').value = '';
+      if ($('activity-filter-result')) $('activity-filter-result').value = '';
+      renderFilteredActivity();
+    });
     $('refresh-mcp')?.addEventListener('click', loadMcpServers);
     $('mcp-transport')?.addEventListener('change', syncMcpTransportFields);
     $('mcp-add-form')?.addEventListener('submit', onAddMcpServer);

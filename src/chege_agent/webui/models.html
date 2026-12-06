@@ -98,31 +98,6 @@
 
       <div class="row g-3 mt-1">
         <div class="col-lg-6">
-          <div class="chege-settings-card h-100" id="ollama-catalog">
-            <div class="card-header">
-              <h3 class="mb-0"><i class="fas fa-download chege-section-icon"></i>Pull an Ollama model</h3>
-              <span class="chege-status-badge">One-click pull</span>
-            </div>
-            <div class="card-body">
-              <label class="form-label" for="ollama-tag">Pull an Ollama model</label>
-              <div class="input-group input-group-sm">
-                <input id="ollama-tag" class="form-control" placeholder="qwen2.5:1.5b">
-                <button id="ollama-pull" class="btn btn-primary" type="button"><i class="fas fa-download"></i> Pull</button>
-              </div>
-              <span class="chege-setting-help">Use a valid Ollama tag such as <code>qwen3:8b</code>, <code>qwen2.5-coder:7b</code>, or <code>qwen2.5vl:3b</code>.</span>
-              <div class="chege-progress mt-3"><div class="chege-progress-bar" id="ollama-progress-bar"></div></div>
-              <div class="chege-progress-label" id="ollama-progress">Ready.</div>
-              <hr>
-              <div class="d-flex justify-content-between align-items-center mb-2">
-                <strong class="small">Recommended Ollama Coding &amp; Vision Models</strong>
-                <span class="badge bg-info-subtle text-info-emphasis">One-click pull</span>
-              </div>
-              <div id="ollama-recommended-list" class="model-catalog-list"><div class="text-muted small">Loading…</div></div>
-            </div>
-          </div>
-        </div>
-
-        <div class="col-lg-6">
           <div class="chege-settings-card h-100" id="hf-catalog">
             <div class="card-header">
               <h3 class="mb-0"><i class="fas fa-cloud-arrow-down chege-section-icon"></i>Hugging Face GGUF catalog (for llama.cpp)</h3>
@@ -144,6 +119,31 @@
               <div id="catalog-list" class="model-catalog-list"><div class="text-muted small">Loading catalog…</div></div>
               <div class="chege-progress mt-3"><div class="chege-progress-bar" id="catalog-progress-bar"></div></div>
               <div class="chege-progress-label" id="catalog-progress">Ready.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="col-lg-6">
+          <div class="chege-settings-card h-100" id="ollama-catalog">
+            <div class="card-header">
+              <h3 class="mb-0"><i class="fas fa-download chege-section-icon"></i>Pull an Ollama model</h3>
+              <span class="chege-status-badge">One-click pull</span>
+            </div>
+            <div class="card-body">
+              <label class="form-label" for="ollama-tag">Pull an Ollama model</label>
+              <div class="input-group input-group-sm">
+                <input id="ollama-tag" class="form-control" placeholder="qwen2.5:1.5b">
+                <button id="ollama-pull" class="btn btn-primary" type="button"><i class="fas fa-download"></i> Pull</button>
+              </div>
+              <span class="chege-setting-help">Use a valid Ollama tag such as <code>qwen3:8b</code>, <code>qwen2.5-coder:7b</code>, or <code>qwen2.5vl:3b</code>.</span>
+              <div class="chege-progress mt-3"><div class="chege-progress-bar" id="ollama-progress-bar"></div></div>
+              <div class="chege-progress-label" id="ollama-progress">Ready.</div>
+              <hr>
+              <div class="d-flex justify-content-between align-items-center mb-2">
+                <strong class="small">Recommended Ollama Coding &amp; Vision Models</strong>
+                <span class="badge bg-info-subtle text-info-emphasis">One-click pull</span>
+              </div>
+              <div id="ollama-recommended-list" class="model-catalog-list"><div class="text-muted small">Loading…</div></div>
             </div>
           </div>
         </div>
@@ -175,7 +175,7 @@
       <div class="chege-settings-card mt-3">
         <div class="card-header">
           <h3 class="mb-0"><i class="fas fa-ruler-combined chege-section-icon"></i>Context window vs n_ctx</h3>
-          <span class="chege-status-badge is-ok">Shipped in Phase 4C</span>
+          <span class="chege-status-badge is-ok">Active</span>
         </div>
         <div class="card-body">
           <p class="mb-2">The <b>agent prompt budget</b> is <code>default_context_window</code> (default <b>8192</b>). It is passed

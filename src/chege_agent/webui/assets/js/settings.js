@@ -782,7 +782,10 @@
             clear_logs: Boolean($('clean-clear-logs')?.checked),
           },
         });
-        try { sessionStorage.removeItem('chege-run-resume'); } catch (_) {}
+        try {
+          sessionStorage.removeItem('chege-run-resume');
+          localStorage.removeItem('chege-last-selection');
+        } catch (_) {}
         const modalEl = $('clean-app-modal');
         if (modalEl && window.bootstrap) bootstrap.Modal.getInstance(modalEl)?.hide();
         const d = res.deleted || {};

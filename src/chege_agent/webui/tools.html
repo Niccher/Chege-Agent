@@ -62,10 +62,10 @@
           <input id="tool-search" class="form-control" placeholder="Filter tools by name or description…">
         </div>
         <div class="btn-group btn-group-sm" role="group" aria-label="Risk filter" id="risk-filter">
-          <button type="button" class="btn btn-outline-secondary active" data-risk="all">All</button>
-          <button type="button" class="btn btn-outline-secondary" data-risk="read">Read</button>
-          <button type="button" class="btn btn-outline-secondary" data-risk="write">Write</button>
-          <button type="button" class="btn btn-outline-secondary" data-risk="exec">Exec</button>
+          <button type="button" class="btn btn-outline-secondary active" data-risk="all" title="Show all tools regardless of risk class">All</button>
+          <button type="button" class="btn btn-outline-secondary" data-risk="read" title="Read-only inspection tools (files, search, git status)">Read</button>
+          <button type="button" class="btn btn-outline-secondary" data-risk="write" title="Tools that create, edit, or delete files in the workspace">Write</button>
+          <button type="button" class="btn btn-outline-secondary" data-risk="exec" title="Shell commands, package installs, and process execution inside the sandbox">Exec</button>
         </div>
       </div>
 
@@ -83,11 +83,11 @@
           <div id="mcp-list" class="mb-3 small text-muted">Loading MCP servers…</div>
           <form id="mcp-add-form" class="row g-2 align-items-end">
             <div class="col-md-2">
-              <label class="form-label small mb-1" for="mcp-name">Server name</label>
+              <label class="form-label small mb-1" for="mcp-name" title="Short unique identifier used to prefix discovered MCP tools (e.g. mcp__github__...)">Server name</label>
               <input id="mcp-name" class="form-control form-control-sm" placeholder="e.g. github" required>
             </div>
             <div class="col-md-2">
-              <label class="form-label small mb-1" for="mcp-transport">Transport</label>
+              <label class="form-label small mb-1" for="mcp-transport" title="stdio runs a local CLI server; sse and streamable_http connect to an HTTP MCP endpoint">Transport</label>
               <select id="mcp-transport" class="form-select form-select-sm">
                 <option value="stdio">stdio</option>
                 <option value="streamable_http">streamable_http</option>
@@ -95,19 +95,19 @@
               </select>
             </div>
             <div class="col-md-3" id="mcp-cmd-group">
-              <label class="form-label small mb-1" for="mcp-command">Command</label>
+              <label class="form-label small mb-1" for="mcp-command" title="Executable to spawn for stdio transport (e.g. npx, uvx, python3)">Command</label>
               <input id="mcp-command" class="form-control form-control-sm" placeholder="e.g. npx or uvx">
             </div>
             <div class="col-md-3" id="mcp-args-group">
-              <label class="form-label small mb-1" for="mcp-args">Arguments (space-separated)</label>
+              <label class="form-label small mb-1" for="mcp-args" title="Space-separated CLI arguments passed to the MCP server executable">Arguments (space-separated)</label>
               <input id="mcp-args" class="form-control form-control-sm" placeholder="-y @modelcontextprotocol/server-memory">
             </div>
             <div class="col-md-6 d-none" id="mcp-url-group">
-              <label class="form-label small mb-1" for="mcp-url">Server URL</label>
+              <label class="form-label small mb-1" for="mcp-url" title="Full HTTP/HTTPS endpoint URL for SSE or Streamable HTTP MCP servers">Server URL</label>
               <input id="mcp-url" class="form-control form-control-sm" placeholder="http://127.0.0.1:8085/mcp">
             </div>
             <div class="col-md-2">
-              <button type="submit" id="mcp-add-btn" class="btn btn-sm btn-primary w-100">
+              <button type="submit" id="mcp-add-btn" class="btn btn-sm btn-primary w-100" title="Save this MCP server and immediately discover its tools">
                 <i class="fas fa-plus"></i> Add &amp; Connect
               </button>
             </div>
@@ -118,13 +118,43 @@
       <div class="chege-settings-card mt-4" id="activity">
         <div class="card-header">
           <h3 class="mb-0"><i class="fas fa-clock-rotate-left chege-section-icon"></i>Recent tool activity</h3>
-          <button id="refresh-activity" class="btn btn-sm btn-outline-secondary" type="button">
+          <button id="refresh-activity" class="btn btn-sm btn-outline-secondary" type="button" title="Reload the latest persisted tool execution history">
             <i class="fas fa-rotate"></i> Refresh
           </button>
         </div>
         <div class="card-body">
           <p class="small text-muted mb-2">Every executed tool call, with its timestamp, project/thread, action and result
             preview. This history is persistent; it is not limited to the Playground’s live Activity tab.</p>
+          <div class="row g-2 align-items-end mb-3">
+            <div class="col-sm-6 col-md-3">
+              <label class="form-label small mb-1" for="activity-filter-project" title="Filter tool activity by project">Project</label>
+              <select id="activity-filter-project" class="form-select form-select-sm">
+                <option value="">All projects</option>
+              </select>
+            </div>
+            <div class="col-sm-6 col-md-3">
+              <label class="form-label small mb-1" for="activity-filter-tool" title="Filter tool activity by tool name">Tool</label>
+              <select id="activity-filter-tool" class="form-select form-select-sm">
+                <option value="">All tools</option>
+              </select>
+            </div>
+            <div class="col-sm-6 col-md-3">
+              <label class="form-label small mb-1" for="activity-filter-thread" title="Filter by chat thread title or session ID">Thread</label>
+              <input id="activity-filter-thread" type="search" class="form-control form-control-sm" placeholder="Filter by thread…">
+            </div>
+            <div class="col-sm-6 col-md-2">
+              <label class="form-label small mb-1" for="activity-filter-result" title="Filter by execution outcome">Result</label>
+              <select id="activity-filter-result" class="form-select form-select-sm">
+                <option value="">All results</option>
+                <option value="completed">Completed</option>
+                <option value="error">Error / Failed</option>
+                <option value="rejected">Rejected</option>
+              </select>
+            </div>
+            <div class="col-md-1">
+              <button id="activity-filter-clear" type="button" class="btn btn-sm btn-outline-secondary w-100" title="Clear all activity filters">Clear</button>
+            </div>
+          </div>
           <div id="activity-summary" class="small text-muted mb-2">Loading tool activity…</div>
           <div class="table-responsive">
             <table class="table table-sm align-middle mb-0">

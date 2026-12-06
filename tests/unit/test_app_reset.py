@@ -113,3 +113,64 @@ def test_reset_app_cleans_db_and_workspaces_and_respects_optional_flags(tmp_path
     assert not log_file.exists()
     with Session(engine) as db:
         assert db.exec(select(ToolSetting)).all() == []
+
+
+def test_diff_includes_untracked_files_changed_files_and_recent_commits(tmp_path: Path, monkeypatch):
+    import chege_agent.db.database as db_mod
+    from fastapi.testclient import TestClient
+    from chege_agent.core.config import get_settings
+    from chege_agent.main import create_app
+
+    monkeypatch.setenv("CHEGE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("CHEGE_WORKDIR", str(tmp_path / "workdir"))
+    monkeypatch.setenv("CHEGE_LOGS_DIR", str(tmp_path / "logs"))
+    monkeypatch.setenv("CHEGE_SANDBOX_BACKEND", "local")
+    get_settings.cache_clear()
+    db_mod._engine = None
+
+    with TestClient(create_app()) as client:
+        r_proj = client.post("/api/v1/projects", json={"name": "Diff Demo"})
+        assert r_proj.status_code == 201
+        slug = r_proj.json()["project"]["slug"]
+
+        new_file = tmp_path / "workdir" / slug / "hello.c"
+        new_file.write_text('#include <stdio.h>\nint main() { return 0; }\n', encoding="utf-8")
+
+        r_diff = client.get("/api/v1/files/diff", params={"project_slug": slug})
+        assert r_diff.status_code == 200
+        body = r_diff.json()
+        assert "hello.c" in body["diff"]
+        assert "+#include <stdio.h>" in body["diff"]
+        assert any(c["path"] == "hello.c" and c["status"] == "untracked" for c in body["changed_files"])
+        assert len(body["recent_commits"]) >= 1
+    db_mod._engine = None
+
+
+def test_reset_also_clears_sandbox_events_and_nested_log_dirs(tmp_path: Path, monkeypatch):
+    import chege_agent.db.database as db_mod
+    from fastapi.testclient import TestClient
+    from chege_agent.core.config import get_settings
+    from chege_agent.main import create_app
+    from chege_agent.sandbox.docker import record_sandbox_event
+
+    monkeypatch.setenv("CHEGE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("CHEGE_WORKDIR", str(tmp_path / "workdir"))
+    monkeypatch.setenv("CHEGE_LOGS_DIR", str(tmp_path / "logs"))
+    monkeypatch.setenv("CHEGE_SANDBOX_BACKEND", "local")
+    get_settings.cache_clear()
+    db_mod._engine = None
+
+    nested_log_dir = tmp_path / "logs" / "my-proj"
+    nested_log_dir.mkdir(parents=True)
+    (nested_log_dir / "run.log").write_text("log line", encoding="utf-8")
+    (tmp_path / "logs" / "global_config.json").write_text("{}", encoding="utf-8")
+
+    with TestClient(create_app()) as client:
+        record_sandbox_event(project_slug="my-proj", action="container.created", status="ok")
+        r = client.post("/api/v1/settings/reset", json={"confirm": "RESET", "clear_logs": True})
+        assert r.status_code == 200
+        deleted = r.json()["deleted"]
+        assert deleted["sandbox_events"] == 1
+        assert not nested_log_dir.exists()
+        assert (tmp_path / "logs" / "global_config.json").exists()
+    db_mod._engine = None

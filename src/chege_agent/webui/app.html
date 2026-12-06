@@ -236,9 +236,18 @@
                   <div id="tool-list"></div>
                 </div>
                 <div class="tab-pane fade" id="tab-actions" role="tabpanel" aria-labelledby="actions-tab">
+                  <div class="d-flex justify-content-between align-items-center mb-1">
+                    <h6 class="mb-0">Pending changes <span id="actions-changes-badge" class="badge bg-secondary-subtle text-secondary-emphasis ms-1">0</span></h6>
+                    <button id="refresh-git-status-btn" type="button" class="btn btn-xs btn-outline-secondary" title="Refresh git status and commit log"><i class="fas fa-rotate"></i></button>
+                  </div>
+                  <div id="actions-pending-changes" class="small text-muted mb-3">Working tree clean.</div>
+
                   <h6>Commit changes</h6>
                   <input id="commit-message" class="form-control form-control-sm mb-2" placeholder="Commit message">
                   <button id="commit-btn" class="btn btn-sm btn-success mb-4"><i class="fas fa-check"></i> Commit</button>
+
+                  <h6>Recent commits</h6>
+                  <div id="actions-recent-commits" class="small text-muted mb-4">No commits yet.</div>
 
                   <h6>Auto-verify command</h6>
                   <p class="small text-muted mb-1">Optional test command run automatically in the sandbox after file edits (e.g. <code>pytest -q</code>).</p>

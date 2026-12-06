@@ -346,6 +346,7 @@ async def reset_app(
         Notification,
         Project,
         Run,
+        SandboxEvent,
         Session as ThreadSession,
         ToolCall,
         ToolGrant,
@@ -366,6 +367,7 @@ async def reset_app(
         "tool_grants": 0,
         "checkpoints": 0,
         "policies": 0,
+        "sandbox_events": 0,
         "workspaces": 0,
         "sandbox_containers": 0,
         "settings_cleared": False,
@@ -393,6 +395,7 @@ async def reset_app(
             ("policies", ApprovalPolicy),
             ("projects", Project),
             ("notifications", Notification),
+            ("sandbox_events", SandboxEvent),
         ):
             rows = db.exec(select(model_cls)).all()
             if key in deleted:
@@ -432,7 +435,7 @@ async def reset_app(
             )
             prefix = f"{settings.sandbox_container_prefix}-"
             for container in client.containers.list(all=True):
-                if (container.name or "").startswith(prefix):
+                if (container.name or "").lstrip("/").startswith(prefix):
                     try:
                         container.remove(force=True)
                         deleted["sandbox_containers"] += 1
@@ -469,10 +472,16 @@ async def reset_app(
             pass
 
     if request.clear_logs and settings.logs_dir.exists():
-        for log_file in list(settings.logs_dir.glob("*.log*")):
+        for child in list(settings.logs_dir.iterdir()):
+            if child.name == "global_config.json" and not request.reset_settings:
+                continue
             try:
-                log_file.unlink(missing_ok=True)
-                deleted["logs_cleared"] += 1
+                if child.is_dir() and not child.is_symlink():
+                    shutil.rmtree(child, ignore_errors=True)
+                    deleted["logs_cleared"] += 1
+                elif child.is_file():
+                    child.unlink(missing_ok=True)
+                    deleted["logs_cleared"] += 1
             except Exception:
                 pass
 

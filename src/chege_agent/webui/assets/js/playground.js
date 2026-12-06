@@ -1623,6 +1623,45 @@
     try {
       const data = await Chege.api(`/files/diff?project_slug=${encodeURIComponent(state.project)}`);
       $('diff-view').textContent = data.diff || 'No uncommitted changes.';
+
+      const changed = data.changed_files || [];
+      const badgeEl = $('actions-changes-badge');
+      if (badgeEl) badgeEl.textContent = String(changed.length);
+      const pendingHost = $('actions-pending-changes');
+      if (pendingHost) {
+        if (!changed.length) {
+          pendingHost.innerHTML = '<span class="text-muted">Working tree clean.</span>';
+        } else {
+          pendingHost.innerHTML = changed.map((c) => {
+            const cls = c.status === 'deleted' ? 'bg-danger' : (c.status === 'added' || c.status === 'untracked') ? 'bg-success' : 'bg-warning text-dark';
+            const lbl = c.status === 'untracked' ? 'NEW' : c.status.toUpperCase();
+            return `<div class="d-flex align-items-center gap-2 py-1 border-bottom">
+              <span class="badge ${cls}" style="min-width:52px;">${esc(lbl)}</span>
+              <code class="text-truncate flex-grow-1">${esc(c.path)}</code>
+            </div>`;
+          }).join('');
+        }
+      }
+
+      const commitsHost = $('actions-recent-commits');
+      const commits = data.recent_commits || [];
+      if (commitsHost) {
+        if (!commits.length) {
+          commitsHost.innerHTML = '<span class="text-muted">No commits yet.</span>';
+        } else {
+          commitsHost.innerHTML = commits.map((cm) => {
+            const d = cm.date ? parseDate(cm.date) : null;
+            const when = d ? d.toLocaleString() : '';
+            return `<div class="py-1 border-bottom">
+              <div class="d-flex align-items-center justify-content-between gap-2">
+                <code class="text-primary">${esc(cm.hash)}</code>
+                <span class="text-muted" style="font-size:.72rem;">${esc(when)}</span>
+              </div>
+              <div class="text-truncate" title="${esc(cm.message)}">${esc(cm.message)}</div>
+            </div>`;
+          }).join('');
+        }
+      }
     } catch (e) { Chege.alertBox(e.message, 'danger'); }
   }
 
@@ -2718,6 +2757,7 @@
       } catch (e) { Chege.alertBox(e.message, 'warning'); }
     });
     $('commit-btn').addEventListener('click', commit);
+    $('refresh-git-status-btn')?.addEventListener('click', loadDiff);
     $('save-verify-btn')?.addEventListener('click', saveVerifyCommand);
     $('delete-thread-btn').addEventListener('click', deleteThread);
     $('delete-project-btn').addEventListener('click', deleteProject);
