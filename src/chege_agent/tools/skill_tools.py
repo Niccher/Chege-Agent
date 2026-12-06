@@ -90,12 +90,16 @@ def _scan_skills_dir(base_dir: Path, scope: str) -> list[SkillMeta]:
 
     for fallback_name, path in candidates:
         try:
-            if path.stat().st_size > MAX_SKILL_BYTES:
+            # Resolve the target file itself so symlinked SKILL.md files cannot escape base_dir.
+            resolved_file = path.resolve()
+            if not resolved_file.is_relative_to(resolved_base):
                 continue
-            text = path.read_text(encoding="utf-8", errors="replace")
+            if resolved_file.stat().st_size > MAX_SKILL_BYTES:
+                continue
+            text = resolved_file.read_text(encoding="utf-8", errors="replace")
             name, desc = _parse_frontmatter(text, fallback_name)
             name = re.sub(r"[^a-zA-Z0-9._-]", "-", name).strip("-") or fallback_name
-            found.append(SkillMeta(name=name, description=desc, path=path, scope=scope))
+            found.append(SkillMeta(name=name, description=desc, path=resolved_file, scope=scope))
         except OSError:
             continue
     return found

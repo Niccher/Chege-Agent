@@ -188,10 +188,16 @@ class MCPManager:
                     sse_client(cfg.url or "", headers=cfg.headers or None)
                 )
             else:
-                from mcp.client.streamable_http import streamablehttp_client
+                import httpx
+                from mcp.client.streamable_http import streamable_http_client
 
+                http_client = None
+                if cfg.headers:
+                    http_client = await stack.enter_async_context(
+                        httpx.AsyncClient(headers=dict(cfg.headers))
+                    )
                 transport_ctx = await stack.enter_async_context(
-                    streamablehttp_client(cfg.url or "", headers=cfg.headers or None)
+                    streamable_http_client(cfg.url or "", http_client=http_client)
                 )
                 read_stream, write_stream = transport_ctx[0], transport_ctx[1]
 

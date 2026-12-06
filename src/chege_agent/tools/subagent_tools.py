@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 
 from pydantic import BaseModel, Field
@@ -32,6 +33,24 @@ READ_ONLY_SUBAGENT_TOOLS = (
 )
 
 MAX_SUBAGENT_REPORT_CHARS = 8192
+_TEXT_TOOL_RE = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.DOTALL)
+
+
+def _parse_text_tool_calls(content: str) -> list[dict]:
+    """Parse `<tool_call>{...}</tool_call>` blocks for text-protocol local models."""
+    calls: list[dict] = []
+    for match in _TEXT_TOOL_RE.finditer(content or ""):
+        raw = match.group(1).strip()
+        try:
+            data, _ = json.JSONDecoder().raw_decode(raw)
+            if isinstance(data, dict) and "name" in data and "arguments" in data:
+                calls.append({
+                    "id": f"sub_tc_{len(calls) + 1}",
+                    "function": {"name": data["name"], "arguments": data["arguments"]},
+                })
+        except Exception:
+            continue
+    return calls
 
 
 class SpawnSubagentInput(BaseModel):
@@ -138,13 +157,14 @@ class SpawnSubagentTool(BaseTool):
                 return ToolResult(content=f"ERROR: Subagent model error: {scrub_secrets(str(exc))}", is_error=True)
 
             content = "".join(acc_text).strip()
-            if not tool_calls:
+            effective_calls = tool_calls or _parse_text_tool_calls(content)
+            if not effective_calls:
                 final_report = content or "(Subagent completed without output.)"
                 break
 
-            messages.append(InternalMessage(role="assistant", content=content, tool_calls=tool_calls))
+            messages.append(InternalMessage(role="assistant", content=content, tool_calls=effective_calls))
 
-            for tc in tool_calls:
+            for tc in effective_calls:
                 fn = tc.get("function") or {}
                 fn_name = str(fn.get("name") or "")
                 fn_args = fn.get("arguments") or {}

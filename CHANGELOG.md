@@ -5,6 +5,17 @@ All notable changes to Chege Agent are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-06
+
+### Fixed
+- Fixed `streamable_http` MCP transport in `MCPManager` (`streamable_http_client` SDK import and passing custom headers via `httpx.AsyncClient`).
+- Fixed symlink escape in `skill_tools.py` by validating `path.resolve().is_relative_to(resolved_base)` on target `SKILL.md` / `*.md` files.
+- Fixed `DynamicMCPTool` rejecting JSON Schema `"number"` (float) parameters.
+- Preserved Auto-Verify modified-file tracking (`_modified_runs`) across `continue_run()` approval resumes.
+- Deferred mixed `ask_user` calls cleanly when a turn also contains approval-gated tool calls so no `tool_call_id` is orphaned.
+- Added `<tool_call>` text-protocol fallback parsing to `spawn_subagent` for local `llama.cpp` models.
+- Reported Python `SyntaxError` with line numbers directly in `file_outline`.
+
 ## [0.3.0] - 2026-12-06
 
 ### Added

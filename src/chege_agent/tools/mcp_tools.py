@@ -41,6 +41,8 @@ class DynamicMCPTool(BaseTool):
             t_str = prop_data.get("type", "string")
             if t_str == "integer":
                 prop_type = int
+            elif t_str == "number":
+                prop_type = float
             elif t_str == "boolean":
                 prop_type = bool
             elif t_str in ("array", "object"):

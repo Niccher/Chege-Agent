@@ -46,6 +46,9 @@ class RunManager:
         # Provider instance actually used per run, so an approval resume reuses
         # the same instance instead of constructing a new (possibly real) one.
         self._providers: Dict[str, Any] = {}
+        # Tracks runs that modified workspace files (including during continue_run)
+        # so Auto-Verify fires reliably across approval pauses.
+        self._modified_runs: set[str] = set()
 
     def is_running(self, run_id: str) -> bool:
         return run_id in self._active_tasks and not self._active_tasks[run_id].done()
@@ -65,6 +68,7 @@ class RunManager:
                 db.add(run)
                 db.commit()
                 self._providers.pop(run_id, None)
+                self._modified_runs.discard(run_id)
                 await self.event_mgr.emit(db, run_id, "run.cancelled", {"run_id": run_id})
                 logger.info(f"Run {run_id} cancelled.")
                 return True
@@ -185,7 +189,6 @@ class RunManager:
                 sandbox = self.sandbox_factory(workspace_root, project_rec.slug)
                 project_id = project_rec.id
                 project_slug = project_rec.slug
-                files_modified_in_run = False
                 verify_attempts = 0
 
             for step in range(max_steps):
@@ -386,7 +389,7 @@ class RunManager:
                         except (ValueError, TypeError):
                             pass
 
-                        if verify_cmd and files_modified_in_run and verify_attempts < verify_max_retries:
+                        if verify_cmd and (run_id in self._modified_runs) and verify_attempts < verify_max_retries:
                             from chege_agent.security.scrubber import scrub_secrets
 
                             await self.event_mgr.emit(
@@ -404,7 +407,7 @@ class RunManager:
                             )
                             if not passed:
                                 verify_attempts += 1
-                                files_modified_in_run = False
+                                self._modified_runs.discard(run_id)
                                 if full_content:
                                     db.add(Message(
                                         session_id=session_id,
@@ -595,11 +598,10 @@ class RunManager:
                                 ))
                                 db.commit()
                                 continue
-                            q_record = approval_engine.create_pending_tool_call(
-                                run_id, tool_instance, q_args.model_dump(), llm_call_id=tc_id
-                            )
                             pending_questions.append({
-                                "id": q_record.id,
+                                "tool": tool_instance,
+                                "tc_id": tc_id,
+                                "args": q_args.model_dump(),
                                 "question": q_args.question,
                                 "options": q_args.options,
                                 "allow_custom": q_args.allow_custom,
@@ -661,7 +663,7 @@ class RunManager:
                         else:
                             result_str = result.content
                             if not result.is_error and fn_name in ("write_file", "edit_file", "delete_file"):
-                                files_modified_in_run = True
+                                self._modified_runs.add(run_id)
                             try:
                                 loop_guard.record_result(is_error=result.is_error)
                             except StalledExecutionError as se:
@@ -696,6 +698,16 @@ class RunManager:
                             return
 
                     if pending_proposals:
+                        # If the model also emitted ask_user in the same turn, close those
+                        # tool_call_ids with a deferral note so they are never orphaned.
+                        for q in pending_questions:
+                            db.add(Message(
+                                session_id=session_id,
+                                role="tool",
+                                tool_name="ask_user",
+                                tool_call_id=q["tc_id"],
+                                content="DEFERRED: Pending tool approvals in this turn must be resolved before asking the user.",
+                            ))
                         # Halt loop and wait for user approval (AGT-07)
                         run = db.get(Run, run_id)
                         run.status = "awaiting_approval"
@@ -712,6 +724,17 @@ class RunManager:
 
                     if pending_questions:
                         # Pause loop and wait for interactive user reply (TL-12)
+                        emitted_questions = []
+                        for q in pending_questions:
+                            q_record = approval_engine.create_pending_tool_call(
+                                run_id, q["tool"], q["args"], llm_call_id=q["tc_id"]
+                            )
+                            emitted_questions.append({
+                                "id": q_record.id,
+                                "question": q["question"],
+                                "options": q["options"],
+                                "allow_custom": q["allow_custom"],
+                            })
                         run = db.get(Run, run_id)
                         run.status = "awaiting_input"
                         db.add(run)
@@ -720,8 +743,8 @@ class RunManager:
                             db, run_id, "run.phase",
                             {"phase": "awaiting_input", "label": "Waiting for your reply", "step": step + 1, "max_steps": max_steps},
                         )
-                        for q in pending_questions:
-                            await self.event_mgr.emit(db, run_id, "tool.ask_user", q)
+                        for q_evt in emitted_questions:
+                            await self.event_mgr.emit(db, run_id, "tool.ask_user", q_evt)
                         return
 
             # Reached max steps limit
@@ -787,8 +810,10 @@ class RunManager:
                     run = db.get(Run, run_id)
                     if not run or run.status not in ("awaiting_approval", "awaiting_input"):
                         self._providers.pop(run_id, None)
+                        self._modified_runs.discard(run_id)
             except Exception:
                 self._providers.pop(run_id, None)
+                self._modified_runs.discard(run_id)
 
     async def continue_run(
         self,
@@ -884,6 +909,8 @@ class RunManager:
                             args_obj = tool_instance.args_model(**args_to_use)
                             result = await tool_instance.run(tool_ctx, args_obj)
                             res_content = result.content
+                            if not result.is_error and tc.tool_name in ("write_file", "edit_file", "delete_file"):
+                                self._modified_runs.add(run_id)
                             tc.status = "failed" if result.is_error else "completed"
                         except Exception as ex:
                             res_content = f"ERROR: {str(ex)}"

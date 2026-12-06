@@ -185,7 +185,18 @@ class FileOutlineTool(BaseTool):
             if b"\x00" in bf.read(1024):
                 return ToolResult(content=f"ERROR: Cannot outline binary file '{args.path}'.", is_error=True)
 
-        symbols = extract_file_symbols(full_path)
+        if full_path.suffix.lower() == ".py":
+            source = full_path.read_text(encoding="utf-8", errors="replace")
+            try:
+                symbols = _extract_python_symbols(source)
+            except SyntaxError as exc:
+                line_hint = f" at line {exc.lineno}" if exc.lineno else ""
+                return ToolResult(
+                    content=f"ERROR: Python syntax error in '{args.path}'{line_hint}: {exc.msg}",
+                    is_error=True,
+                )
+        else:
+            symbols = extract_file_symbols(full_path)
         if not symbols:
             return ToolResult(content=f"No top-level symbols found in '{args.path}'.")
 
