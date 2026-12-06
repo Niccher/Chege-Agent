@@ -168,6 +168,124 @@
     }
   }
 
+  async function loadMcpServers() {
+    const host = $('mcp-list');
+    if (!host) return;
+    try {
+      const data = await Chege.api('/mcp');
+      const servers = data.servers || [];
+      if (!servers.length) {
+        host.innerHTML = '<div class="text-muted small">No MCP servers configured yet.</div>';
+        return;
+      }
+      host.innerHTML = `<div class="table-responsive"><table class="table table-sm align-middle mb-0">
+        <thead><tr><th>Server</th><th>Transport</th><th>Target</th><th>Status</th><th>Tools</th><th class="text-end">Actions</th></tr></thead>
+        <tbody>${servers.map((s) => {
+          const target = s.transport === 'stdio'
+            ? [s.command || '', ...(s.args || [])].join(' ').trim()
+            : (s.url || '');
+          const st = s.connected
+            ? '<span class="badge bg-success">Connected</span>'
+            : `<span class="badge bg-secondary">Disconnected</span>${s.error ? `<div class="small text-danger mt-1">${Chege.escapeHtml(s.error)}</div>` : ''}`;
+          return `<tr data-mcp="${Chege.escapeHtml(s.name)}">
+            <td><code>${Chege.escapeHtml(s.name)}</code></td>
+            <td class="small">${Chege.escapeHtml(s.transport)}</td>
+            <td class="small"><code>${Chege.escapeHtml(target)}</code></td>
+            <td>${st}</td>
+            <td class="small">${s.tool_count || 0}</td>
+            <td class="text-end text-nowrap">
+              <button type="button" class="btn btn-xs btn-outline-primary mcp-reload" title="Reconnect & refresh tools"><i class="fas fa-rotate"></i></button>
+              <button type="button" class="btn btn-xs btn-outline-danger mcp-delete" title="Remove server"><i class="fas fa-trash"></i></button>
+            </td>
+          </tr>`;
+        }).join('')}</tbody></table></div>`;
+
+      host.querySelectorAll('.mcp-reload').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const name = btn.closest('tr').dataset.mcp;
+          btn.disabled = true;
+          try {
+            const res = await Chege.api('/mcp/' + encodeURIComponent(name) + '/reload', { method: 'POST' });
+            Chege.alertBox(
+              res.server.connected
+                ? `MCP server '${name}' connected (${res.server.tool_count} tool(s)).`
+                : `MCP server '${name}' failed to connect: ${res.server.error || 'unknown error'}`,
+              res.server.connected ? 'success' : 'warning'
+            );
+            await Promise.all([loadMcpServers(), load()]);
+          } catch (e) {
+            Chege.alertBox('Reload failed: ' + e.message, 'danger');
+          } finally {
+            btn.disabled = false;
+          }
+        });
+      });
+
+      host.querySelectorAll('.mcp-delete').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const name = btn.closest('tr').dataset.mcp;
+          if (!confirm(`Remove MCP server '${name}' and unregister its tools?`)) return;
+          btn.disabled = true;
+          try {
+            await Chege.api('/mcp/' + encodeURIComponent(name), { method: 'DELETE' });
+            Chege.alertBox(`Removed MCP server '${name}'.`, 'success');
+            await Promise.all([loadMcpServers(), load()]);
+          } catch (e) {
+            Chege.alertBox('Remove failed: ' + e.message, 'danger');
+          } finally {
+            btn.disabled = false;
+          }
+        });
+      });
+    } catch (e) {
+      host.innerHTML = `<div class="text-danger small">Could not load MCP servers: ${Chege.escapeHtml(e.message)}</div>`;
+    }
+  }
+
+  function syncMcpTransportFields() {
+    const transport = $('mcp-transport')?.value || 'stdio';
+    const isStdio = transport === 'stdio';
+    $('mcp-cmd-group')?.classList.toggle('d-none', !isStdio);
+    $('mcp-args-group')?.classList.toggle('d-none', !isStdio);
+    $('mcp-url-group')?.classList.toggle('d-none', isStdio);
+  }
+
+  async function onAddMcpServer(e) {
+    e.preventDefault();
+    const btn = $('mcp-add-btn');
+    const transport = $('mcp-transport').value;
+    const payload = {
+      name: $('mcp-name').value.trim(),
+      transport: transport,
+      enabled: true,
+    };
+    if (transport === 'stdio') {
+      payload.command = $('mcp-command').value.trim();
+      const rawArgs = $('mcp-args').value.trim();
+      payload.args = rawArgs ? rawArgs.split(/\s+/) : [];
+    } else {
+      payload.url = $('mcp-url').value.trim();
+    }
+    btn.disabled = true;
+    try {
+      const res = await Chege.api('/mcp', { method: 'POST', body: payload });
+      const s = res.server || {};
+      Chege.alertBox(
+        s.connected
+          ? `Connected MCP server '${s.name}' (${s.tool_count} tool(s) registered).`
+          : `Saved MCP server '${s.name}', but connection failed: ${s.error || 'check settings'}.`,
+        s.connected ? 'success' : 'warning'
+      );
+      $('mcp-add-form').reset();
+      syncMcpTransportFields();
+      await Promise.all([loadMcpServers(), load()]);
+    } catch (err) {
+      Chege.alertBox('Could not save MCP server: ' + err.message, 'danger');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
   document.addEventListener('DOMContentLoaded', () => {
     Chege.shell('/tools');
     $('tool-search').addEventListener('input', render);
@@ -179,7 +297,12 @@
       render();
     });
     $('refresh-activity').addEventListener('click', loadActivity);
+    $('refresh-mcp')?.addEventListener('click', loadMcpServers);
+    $('mcp-transport')?.addEventListener('change', syncMcpTransportFields);
+    $('mcp-add-form')?.addEventListener('submit', onAddMcpServer);
+    syncMcpTransportFields();
     load();
+    loadMcpServers();
     loadActivity();
   });
 })();

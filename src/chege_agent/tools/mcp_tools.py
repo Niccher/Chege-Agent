@@ -1,6 +1,7 @@
 from typing import Any, Dict
 from pydantic import BaseModel, Field, create_model
 from chege_agent.core.logging import get_logger
+from chege_agent.security.scrubber import scrub_secrets
 from chege_agent.tools.base import BaseTool, RiskLevel, ToolContext, ToolResult
 
 logger = get_logger("tools.mcp")
@@ -61,7 +62,7 @@ class DynamicMCPTool(BaseTool):
                 text = getattr(item, "text", str(item))
                 content_parts.append(text)
 
-            output = "\n".join(content_parts) if content_parts else "Tool executed successfully."
+            output = scrub_secrets("\n".join(content_parts)) if content_parts else "Tool executed successfully."
             is_err = getattr(result, "isError", False)
             return ToolResult(content=output, is_error=is_err)
         except Exception as e:

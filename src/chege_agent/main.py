@@ -16,12 +16,16 @@ logger = get_logger("main")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup: configure logging and initialize database
+    # Startup: configure logging, initialize database, and connect configured MCP servers
     configure_logging()
     logger.info("Starting Chege Agent harness...")
     init_db()
+    from chege_agent.tools.mcp_manager import get_mcp_manager
+    mcp_mgr = get_mcp_manager()
+    await mcp_mgr.startup()
     yield
     # Shutdown
+    await mcp_mgr.shutdown()
     logger.info("Shutting down Chege Agent harness.")
 
 

@@ -516,34 +516,60 @@
     const zone = $('ask-zone');
     if (!zone) return;
     zone.classList.remove('d-none');
+    const callId = data.id || null;
     const card = document.createElement('div');
     card.className = 'approval-card ask-card';
     card.innerHTML = `<div class="font-weight-bold mb-1"><i class="fas fa-circle-question"></i> Agent question</div>
       <div class="mb-2">${esc(data.question || '')}</div>
       <div class="ask-options"></div>
-      <input class="form-control form-control-sm ask-custom mt-2" placeholder="Or type your answer…">`;
+      <div class="input-group input-group-sm mt-2">
+        <input class="form-control ask-custom" placeholder="Type your answer…">
+        <button type="button" class="btn btn-primary ask-send"><i class="fas fa-paper-plane"></i> Reply</button>
+      </div>`;
     const options = card.querySelector('.ask-options');
     (data.options || []).forEach((opt) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'btn btn-sm btn-outline-primary me-1 mb-1';
       btn.textContent = opt;
-      btn.addEventListener('click', () => answerQuestion(opt));
+      btn.addEventListener('click', () => answerQuestion(opt, callId, card));
       options.appendChild(btn);
     });
-    card.querySelector('.ask-custom').addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); answerQuestion(e.target.value); }
+    const input = card.querySelector('.ask-custom');
+    const sendBtn = card.querySelector('.ask-send');
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); answerQuestion(input.value, callId, card); }
     });
+    sendBtn.addEventListener('click', () => answerQuestion(input.value, callId, card));
     zone.innerHTML = '';
     zone.appendChild(card);
+    setStatus('Waiting for reply', 'warn');
+    setPhase('Waiting for your reply', false);
   }
 
-  function answerQuestion(answer) {
-    if (!answer) return;
-    $('ask-zone').classList.add('d-none');
-    $('prompt-input').value = answer;
-    $('prompt-input').focus();
-    Chege.alertBox('Answer copied to the composer — press Send (or Ctrl/⌘+Enter) to reply.', 'info');
+  async function answerQuestion(answer, callId, card) {
+    const text = (answer || '').trim();
+    if (!text) return;
+    if (!state.runId) {
+      $('ask-zone').classList.add('d-none');
+      $('prompt-input').value = text;
+      $('prompt-input').focus();
+      return;
+    }
+    card?.querySelectorAll('button, input').forEach((el) => { el.disabled = true; });
+    try {
+      const body = { reply: text };
+      if (callId) body.call_id = callId;
+      await Chege.api(`/runs/${encodeURIComponent(state.runId)}/reply`, { method: 'POST', body });
+      $('ask-zone').classList.add('d-none');
+      $('ask-zone').innerHTML = '';
+      setStatus('Running', 'warn');
+      setPhase('Resuming with your reply', true);
+      openStream(state.lastSeq);
+    } catch (e) {
+      card?.querySelectorAll('button, input').forEach((el) => { el.disabled = false; });
+      Chege.alertBox('Could not send reply: ' + e.message, 'danger');
+    }
   }
 
   async function submitDecision(card, action) {
@@ -722,7 +748,7 @@
       select.innerHTML = state.sessions.map((s) => `<option value="${esc(s.id)}">${esc(s.title)}</option>`).join('');
       if (state.sessions.length) await loadSession($('session-select').value || state.sessions[0].id);
       else { state.session = null; renderTodos([]); $('project-context').innerHTML = '<p class="small text-muted">No threads yet — create one to start chatting.</p>'; }
-      loadFiles(); loadDiff();
+      loadFiles(); loadDiff(); loadTools();
     } catch (e) { Chege.alertBox(e.message, 'danger'); }
   }
 
@@ -907,10 +933,57 @@
     try {
       const data = await Chege.api('/tools');
       state.tools = data.tools || [];
-      $('tool-list').innerHTML = state.tools.map((t) =>
-        `<div class="d-flex justify-content-between border-bottom py-1 small">
-          <span>${esc(t.name)}${t.enabled ? '' : ' <span class="badge bg-secondary">off</span>'}</span>
-          <span class="badge bg-secondary">${esc(t.risk)}</span></div>`).join('');
+      let policyMap = {};
+      if (state.project) {
+        try {
+          const pData = await Chege.api(`/projects/${encodeURIComponent(state.project)}/policies`);
+          (pData.policies || []).forEach((p) => { policyMap[p.tool_name] = p.action; });
+        } catch (_) {}
+      }
+      const host = $('tool-list');
+      host.innerHTML = state.tools.map((t) => {
+        const cur = policyMap[t.name] || '';
+        const policyControl = state.project
+          ? `<select class="form-select form-select-sm project-policy-select ms-2" style="width:auto;font-size:0.75rem;padding:0.1rem 1.4rem 0.1rem 0.4rem" data-tool="${esc(t.name)}" title="Per-project approval policy">
+              <option value=""${cur === '' ? ' selected' : ''}>Default</option>
+              <option value="allow"${cur === 'allow' ? ' selected' : ''}>Allow</option>
+              <option value="ask"${cur === 'ask' ? ' selected' : ''}>Ask</option>
+              <option value="deny"${cur === 'deny' ? ' selected' : ''}>Deny</option>
+            </select>`
+          : '';
+        return `<div class="d-flex justify-content-between align-items-center border-bottom py-1 small">
+          <span class="text-truncate me-2">${esc(t.name)}${t.enabled ? '' : ' <span class="badge bg-secondary">off</span>'}</span>
+          <span class="d-flex align-items-center flex-shrink-0">
+            <span class="badge bg-secondary">${esc(t.risk)}</span>
+            ${policyControl}
+          </span>
+        </div>`;
+      }).join('');
+
+      host.querySelectorAll('.project-policy-select').forEach((sel) => {
+        sel.addEventListener('change', async () => {
+          if (!state.project) return;
+          const toolName = sel.dataset.tool;
+          const action = sel.value;
+          sel.disabled = true;
+          try {
+            if (!action) {
+              await Chege.api(`/projects/${encodeURIComponent(state.project)}/policies/${encodeURIComponent(toolName)}`, { method: 'DELETE' });
+              Chege.alertBox(`Reset project policy for ${toolName} to default.`, 'info');
+            } else {
+              await Chege.api(`/projects/${encodeURIComponent(state.project)}/policies/${encodeURIComponent(toolName)}`, {
+                method: 'PUT', body: { action }
+              });
+              Chege.alertBox(`Project policy for ${toolName} set to '${action}'.`, 'success');
+            }
+          } catch (e) {
+            Chege.alertBox('Could not update policy: ' + e.message, 'danger');
+            loadTools();
+          } finally {
+            sel.disabled = false;
+          }
+        });
+      });
     } catch (e) { Chege.alertBox(e.message, 'danger'); }
   }
 

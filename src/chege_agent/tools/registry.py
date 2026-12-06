@@ -36,6 +36,13 @@ class ToolRegistry:
     def register(self, tool: BaseTool) -> None:
         self._tools[tool.name] = tool
 
+    def unregister_prefix(self, prefix: str) -> int:
+        """Remove all dynamically registered tools whose name starts with prefix."""
+        to_remove = [name for name in self._tools if name.startswith(prefix)]
+        for name in to_remove:
+            del self._tools[name]
+        return len(to_remove)
+
     def get(self, name: str) -> Optional[BaseTool]:
         return self._tools.get(name)
 

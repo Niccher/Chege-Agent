@@ -71,6 +71,50 @@
 
       <div id="tool-grid" class="row g-3"></div>
 
+      <div class="chege-settings-card mt-4" id="mcp-servers">
+        <div class="card-header">
+          <h3 class="mb-0"><i class="fas fa-plug chege-section-icon"></i>External MCP servers</h3>
+          <button id="refresh-mcp" class="btn btn-sm btn-outline-secondary" type="button">
+            <i class="fas fa-rotate"></i> Refresh
+          </button>
+        </div>
+        <div class="card-body">
+          <p class="small text-muted mb-3">Connect external Model Context Protocol (MCP) servers over <code>stdio</code>, <code>sse</code>, or <code>streamable_http</code>. Discovered tools appear in the grid above as <code>mcp__&lt;server&gt;__&lt;tool&gt;</code> and inherit all approval &amp; governance controls.</p>
+          <div id="mcp-list" class="mb-3 small text-muted">Loading MCP servers…</div>
+          <form id="mcp-add-form" class="row g-2 align-items-end">
+            <div class="col-md-2">
+              <label class="form-label small mb-1" for="mcp-name">Server name</label>
+              <input id="mcp-name" class="form-control form-control-sm" placeholder="e.g. github" required>
+            </div>
+            <div class="col-md-2">
+              <label class="form-label small mb-1" for="mcp-transport">Transport</label>
+              <select id="mcp-transport" class="form-select form-select-sm">
+                <option value="stdio">stdio</option>
+                <option value="streamable_http">streamable_http</option>
+                <option value="sse">sse</option>
+              </select>
+            </div>
+            <div class="col-md-3" id="mcp-cmd-group">
+              <label class="form-label small mb-1" for="mcp-command">Command</label>
+              <input id="mcp-command" class="form-control form-control-sm" placeholder="e.g. npx or uvx">
+            </div>
+            <div class="col-md-3" id="mcp-args-group">
+              <label class="form-label small mb-1" for="mcp-args">Arguments (space-separated)</label>
+              <input id="mcp-args" class="form-control form-control-sm" placeholder="-y @modelcontextprotocol/server-memory">
+            </div>
+            <div class="col-md-6 d-none" id="mcp-url-group">
+              <label class="form-label small mb-1" for="mcp-url">Server URL</label>
+              <input id="mcp-url" class="form-control form-control-sm" placeholder="http://127.0.0.1:8085/mcp">
+            </div>
+            <div class="col-md-2">
+              <button type="submit" id="mcp-add-btn" class="btn btn-sm btn-primary w-100">
+                <i class="fas fa-plus"></i> Add &amp; Connect
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+
       <div class="chege-settings-card mt-4" id="activity">
         <div class="card-header">
           <h3 class="mb-0"><i class="fas fa-clock-rotate-left chege-section-icon"></i>Recent tool activity</h3>
