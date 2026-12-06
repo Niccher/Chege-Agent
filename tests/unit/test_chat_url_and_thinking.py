@@ -159,6 +159,15 @@ def test_parse_text_tool_calls_handles_leading_json_with_trailing_prose(tmp_path
     assert parsed[0]["function"]["name"] == "list_files"
     assert parsed[0]["function"]["arguments"] == {}
 
+    # Leading prose + bare JSON and leading prose + fenced JSON must also parse
+    parsed_prose = mgr._parse_text_tool_calls('Sure! Let me check:\n\n{"name": "list_files", "arguments": {}}')
+    assert len(parsed_prose) == 1
+    assert parsed_prose[0]["function"]["name"] == "list_files"
+
+    parsed_fenced = mgr._parse_text_tool_calls('Let me inspect:\n```json\n{"name": "list_files", "arguments": {}}\n```')
+    assert len(parsed_fenced) == 1
+    assert parsed_fenced[0]["function"]["name"] == "list_files"
+
     # Unregistered tool names must still be ignored
     ignored = mgr._parse_text_tool_calls('{"name": "not_a_real_tool", "arguments": {}}\nHello')
     assert ignored == []
@@ -177,9 +186,10 @@ async def test_model_catalog_and_image_upload_media_flow(tmp_path, monkeypatch):
     get_settings.cache_clear()
     init_db()
 
-    # Vision model detection
+    # Vision model detection (including gemma3:1b text-only exclusion)
     assert model_supports_vision("qwen2.5vl:3b") is True
     assert model_supports_vision("gemma3:4b") is True
+    assert model_supports_vision("gemma3:1b") is False
     assert model_supports_vision("gpt-4o") is True
     assert model_supports_vision("qwen2.5-coder:7b") is False
     assert model_supports_vision("qwen3:8b") is False
@@ -226,6 +236,14 @@ async def test_model_catalog_and_image_upload_media_flow(tmp_path, monkeypatch):
             json={"project_slug": slug, "filename": "evil.svg", "mime_type": "image/svg+xml", "data_base64": bad_svg},
         )
         assert bad_resp.status_code == 400
+
+        # Spoofed non-image bytes labeled image/png rejected by magic-byte check
+        spoofed = "data:image/png;base64," + base64.b64encode(b"<html>not a png</html>").decode("ascii")
+        spoof_resp = await client.post(
+            "/api/v1/files/upload",
+            json={"project_slug": slug, "filename": "fake.png", "mime_type": "image/png", "data_base64": spoofed},
+        )
+        assert spoof_resp.status_code == 400
 
         # Media endpoint serves uploaded image back
         media_resp = await client.get("/api/v1/files/media", params={"project_slug": slug, "path": att["path"]})

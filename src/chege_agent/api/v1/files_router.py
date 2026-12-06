@@ -351,6 +351,16 @@ def upload_project_image(
     if len(img_bytes) > _MAX_IMAGE_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="Image exceeds the 10 MB upload limit")
 
+    # Verify actual image magic bytes match an allowed raster image format
+    valid_magic = (
+        img_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+        or img_bytes.startswith(b"\xff\xd8\xff")
+        or (len(img_bytes) >= 12 and img_bytes[:4] == b"RIFF" and img_bytes[8:12] == b"WEBP")
+        or img_bytes.startswith((b"GIF87a", b"GIF89a"))
+    )
+    if not valid_magic:
+        raise HTTPException(status_code=400, detail="Uploaded bytes are not a valid PNG, JPEG, WEBP, or GIF image")
+
     base_name = Path(request.filename or "image").stem
     safe_stem = re.sub(r"[^a-zA-Z0-9._-]+", "-", base_name).strip(".-")[:48] or "image"
     ext = _ALLOWED_IMAGE_MIMES[mime]

@@ -69,6 +69,8 @@
     </div>`;
   }
 
+  let installedOllamaTags = new Set();
+
   async function load() {
     try {
       const data = await Chege.api('/models/overview');
@@ -93,6 +95,7 @@
         : `<div class="text-muted small">${esc(lc.error || 'No GGUF models found. Download one below.')}</div>`;
 
       const olModels = ol.models || [];
+      installedOllamaTags = new Set(olModels.map((m) => String(m.name || '').toLowerCase()));
       $('ollama-models').innerHTML = olModels.length
         ? olModels.map((m) => {
             const active = m.name === selected.ollama && activeProvider === 'ollama';
@@ -234,7 +237,12 @@
       if (ollamaHost) {
         const olModels = data.ollama_models || [];
         ollamaHost.innerHTML = olModels.length
-          ? olModels.map((m) => `<div class="model-catalog-row">
+          ? olModels.map((m) => {
+              const isInstalled = installedOllamaTags.has(String(m.tag || '').toLowerCase());
+              const actionHtml = isInstalled
+                ? `<span class="badge bg-success-subtle text-success-emphasis"><i class="fas fa-check me-1"></i>Installed</span>`
+                : `<button class="btn btn-sm btn-outline-primary" type="button" data-ollama-pull="${esc(m.tag)}"><i class="fas fa-download"></i> Pull</button>`;
+              return `<div class="model-catalog-row">
               <div class="model-catalog-main">
                 <span class="model-catalog-title">${esc(m.name)}${m.recommended ? ' <span class="badge bg-success">Recommended</span>' : ''}</span>
                 <span class="model-catalog-meta"><code>${esc(m.tag)}</code> · ${esc(m.size_label || '')}</span>
@@ -242,11 +250,10 @@
                 <span class="chege-setting-help">${esc(m.notes || '')}</span>
               </div>
               <div class="model-catalog-actions">
-                <button class="btn btn-sm btn-outline-primary" type="button" data-ollama-pull="${esc(m.tag)}">
-                  <i class="fas fa-download"></i> Pull
-                </button>
+                ${actionHtml}
               </div>
-            </div>`).join('')
+            </div>`;
+            }).join('')
           : '<div class="text-muted small">No Ollama recommendations configured.</div>';
       }
     } catch (e) {

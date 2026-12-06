@@ -357,7 +357,10 @@ class InspectImageTool(BaseTool):
     def _pick_vision_model(installed_names: list[str]) -> str | None:
         for pat in _VISION_MODEL_PATTERNS:
             for name in installed_names:
-                if pat in name.lower():
+                low = name.lower()
+                if "gemma3:1b" in low or "gemma3-1b" in low:
+                    continue
+                if pat in low:
                     return name
         return None
 

@@ -1906,6 +1906,8 @@
     state.inspectorFile = null;
     state.collapsedDirs = new Set();
     state.lastFailure = null;
+    state.pendingAttachments = [];
+    renderPendingAttachments();
     $('inline-preview-card')?.classList.add('d-none');
     try {
       const data = await Chege.api(`/sessions/by-project/${encodeURIComponent(slug)}`);

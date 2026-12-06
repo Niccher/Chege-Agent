@@ -1,9 +1,10 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import re
 import time
 from typing import Any, Dict
+import uuid
 import httpx
 from sqlmodel import Session, select
 
@@ -14,7 +15,7 @@ from chege_agent.core.logging import get_logger
 from chege_agent.db.database import get_db_engine
 from chege_agent.db.models import Message, Project, Run, Session as DBSession, ToolCall, utc_now
 from chege_agent.events.manager import get_event_manager
-from chege_agent.providers.base import InternalMessage, ModelOptions, Provider
+from chege_agent.providers.base import InternalMessage, ModelOptions, Provider, normalize_tool_calls
 from chege_agent.tools import governance
 from chege_agent.tools.base import ToolContext
 from chege_agent.tools.registry import get_tool_registry
@@ -142,23 +143,30 @@ class RunManager:
                 )
 
             # Repair orphaned assistant tool_calls lacking matching tool results
+            # across the session, placing each synthetic tool message right after
+            # its assistant message in chronological order.
             msgs = db.exec(
                 select(Message)
                 .where(Message.session_id == prev.session_id)
                 .order_by(Message.created_at.asc())
             ).all()
             answered_ids = {m.tool_call_id for m in msgs if m.role == "tool" and m.tool_call_id}
-            for m in reversed(msgs):
+            for m in msgs:
                 if m.role == "assistant" and m.tool_calls_json:
                     try:
                         tcs = json.loads(m.tool_calls_json)
                     except Exception:
                         tcs = []
+                    offset_us = 1
                     for tc in tcs:
-                        tc_id = tc.get("id") if isinstance(tc, dict) else None
-                        fn = tc.get("function") if isinstance(tc, dict) else {}
+                        if not isinstance(tc, dict):
+                            continue
+                        fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
                         tc_name = (fn.get("name") if isinstance(fn, dict) else None) or "tool"
+                        tc_id = tc.get("id") or tc_name
                         if tc_id and tc_id not in answered_ids:
+                            answered_ids.add(tc_id)
+                            base_ts = m.created_at or utc_now()
                             db.add(
                                 Message(
                                     session_id=prev.session_id,
@@ -166,9 +174,10 @@ class RunManager:
                                     tool_name=tc_name,
                                     tool_call_id=tc_id,
                                     content="Interrupted before completion — inspect workspace state and continue.",
+                                    created_at=base_ts + timedelta(microseconds=offset_us),
                                 )
                             )
-                    break
+                            offset_us += 1
 
             effective_provider = provider_name or prev.provider or settings.default_provider
             effective_model = model_name or prev.model or "qwen2.5-coder:latest"
@@ -229,28 +238,26 @@ class RunManager:
             return calls
 
         # Safe fallback for local models (e.g. qwen2.5-coder:7b on Ollama) that
-        # omit <tool_call> wrappers and emit a JSON tool call at the start of
-        # their message (optionally followed by explanatory prose).
+        # omit <tool_call> wrappers and emit raw or fenced JSON tool-call objects
+        # anywhere in the response (before or after short prose). Strictly require
+        # exact tool-call keys and a registered tool name to avoid false positives.
         stripped = (content or "").strip()
-        if not stripped:
-            return []
-        fenced = re.match(r"```(?:json)?\s*\n(.*?)\n?```", stripped, re.DOTALL | re.IGNORECASE)
-        candidate = fenced.group(1).strip() if fenced else stripped
-        if not candidate.startswith("{"):
+        if not stripped or "{" not in stripped:
             return []
 
         decoder = json.JSONDecoder()
-        pos = 0
         fallback_calls = []
-        while pos < len(candidate):
-            while pos < len(candidate) and candidate[pos].isspace():
-                pos += 1
-            if pos >= len(candidate) or candidate[pos] != "{":
+        pos = 0
+        n = len(stripped)
+        while pos < n:
+            brace_idx = stripped.find("{", pos)
+            if brace_idx == -1:
                 break
             try:
-                data, end_pos = decoder.raw_decode(candidate, pos)
+                data, end_pos = decoder.raw_decode(stripped, brace_idx)
             except Exception:
-                break
+                pos = brace_idx + 1
+                continue
             if (
                 isinstance(data, dict)
                 and set(data.keys()) <= {"name", "arguments", "id"}
@@ -264,7 +271,7 @@ class RunManager:
                 })
                 pos = end_pos
             else:
-                break
+                pos = brace_idx + 1
         return fallback_calls
 
     async def _execute_loop(
@@ -839,6 +846,14 @@ class RunManager:
                         )
                         return
 
+                    # Normalize tool calls before persisting so every call has a unique
+                    # non-empty `id` and `type: "function"` matching the `tool` messages
+                    # that follow (required by strict OpenAI/DeepSeek/Anthropic/Gemini APIs).
+                    effective_tool_calls = normalize_tool_calls(
+                        effective_tool_calls,
+                        id_prefix=f"call_{uuid.uuid4().hex[:8]}",
+                    )
+
                     # Record assistant message with proposed tool calls
                     step_thinking_ms = (
                         max(1, int((thinking_ended - thinking_started) * 1000))
@@ -884,6 +899,23 @@ class RunManager:
                     pending_proposals = []
                     pending_questions = []
                     auto_approved_calls = []
+                    loop_warnings: list[str] = []
+                    answered_step_ids: set[str] = set()
+
+                    def _close_unanswered_step_calls(reason: str) -> None:
+                        for remaining_tc in effective_tool_calls:
+                            rem_id = remaining_tc.get("id")
+                            rem_name = (remaining_tc.get("function") or {}).get("name", "tool")
+                            if rem_id and rem_id not in answered_step_ids:
+                                answered_step_ids.add(rem_id)
+                                db.add(Message(
+                                    session_id=session_id,
+                                    role="tool",
+                                    tool_name=rem_name,
+                                    tool_call_id=rem_id,
+                                    content=reason,
+                                ))
+
                     for tc in effective_tool_calls:
                         fn = tc.get("function", {})
                         fn_name = fn.get("name", "")
@@ -905,6 +937,7 @@ class RunManager:
                                 tool_call_id=tc_id,
                                 content=f"ERROR: Unknown tool '{fn_name}'",
                             )
+                            answered_step_ids.add(tc_id)
                             db.add(err_msg)
                             db.commit()
                             continue
@@ -913,10 +946,9 @@ class RunManager:
                         try:
                             warning = loop_guard.record_call(fn_name, fn_args)
                             if warning:
-                                warn_msg = Message(session_id=session_id, role="system", content=warning)
-                                db.add(warn_msg)
-                                db.commit()
+                                loop_warnings.append(warning)
                         except StalledExecutionError as se:
+                            _close_unanswered_step_calls(f"ERROR: Execution halted ({se})")
                             run = db.get(Run, run_id)
                             run.status = "stalled"
                             run.completed_at = utc_now()
@@ -939,6 +971,7 @@ class RunManager:
                                 error=decision.reason,
                             )
                             db.add(denied_record)
+                            answered_step_ids.add(tc_id)
                             db.add(Message(
                                 session_id=session_id,
                                 role="tool",
@@ -964,6 +997,7 @@ class RunManager:
                             try:
                                 q_args = tool_instance.args_model(**fn_args)
                             except Exception as ex:
+                                answered_step_ids.add(tc_id)
                                 db.add(Message(
                                     session_id=session_id,
                                     role="tool",
@@ -991,6 +1025,7 @@ class RunManager:
                         # were never in the advertised schema must still be
                         # refused when the tool is disabled.
                         if not governance.is_enabled(db, fn_name):
+                            answered_step_ids.add(tc_id)
                             db.add(Message(
                                 session_id=session_id,
                                 role="tool",
@@ -1048,6 +1083,7 @@ class RunManager:
                         db.add(tool_record)
                         db.commit()
 
+                        answered_step_ids.add(tc_id)
                         tool_msg = Message(
                             session_id=session_id,
                             role="tool",
@@ -1072,6 +1108,7 @@ class RunManager:
                         )
 
                         if stalled_err is not None:
+                            _close_unanswered_step_calls(f"ERROR: Execution halted ({stalled_err})")
                             run = db.get(Run, run_id)
                             run.status = "stalled"
                             run.completed_at = utc_now()
@@ -1080,6 +1117,13 @@ class RunManager:
                             db.commit()
                             await self.event_mgr.emit(db, run_id, "run.failed", {"error": str(stalled_err)})
                             return
+
+                    # Persist deferred LoopGuard warnings only after all tool responses
+                    # for this turn are recorded (never between assistant(tool_calls) and tool).
+                    if loop_warnings and not pending_proposals and not pending_questions:
+                        for warning in loop_warnings:
+                            db.add(Message(session_id=session_id, role="system", content=warning))
+                        db.commit()
 
                     if pending_proposals:
                         # If the model also emitted ask_user in the same turn, close those
