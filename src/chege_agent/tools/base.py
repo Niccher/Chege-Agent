@@ -30,6 +30,10 @@ class ToolContext:
     run_id: str
     sandbox: Any  # BaseSandbox instance
     db: Session
+    provider: Any = None
+    model_name: str = ""
+    cancel_evt: Any = None
+    deadline: float | None = None
 
 
 class EmptyInput(BaseModel):

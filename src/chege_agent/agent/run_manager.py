@@ -185,6 +185,8 @@ class RunManager:
                 sandbox = self.sandbox_factory(workspace_root, project_rec.slug)
                 project_id = project_rec.id
                 project_slug = project_rec.slug
+                files_modified_in_run = False
+                verify_attempts = 0
 
             for step in range(max_steps):
                 if cancel_evt.is_set():
@@ -372,6 +374,56 @@ class RunManager:
                     effective_tool_calls = streamed_tool_calls or self._parse_text_tool_calls(full_content)
 
                     if not effective_tool_calls:
+                        # Auto-Verify hook: if the project configured a verify_command and
+                        # files were modified in this run, run it in the sandbox before completing.
+                        verify_cmd = ""
+                        verify_max_retries = 2
+                        try:
+                            proj_cfg = json.loads(project_rec.settings_json or "{}")
+                            if isinstance(proj_cfg, dict):
+                                verify_cmd = str(proj_cfg.get("verify_command") or "").strip()
+                                verify_max_retries = max(1, min(int(proj_cfg.get("verify_max_retries") or 2), 3))
+                        except (ValueError, TypeError):
+                            pass
+
+                        if verify_cmd and files_modified_in_run and verify_attempts < verify_max_retries:
+                            from chege_agent.security.scrubber import scrub_secrets
+
+                            await self.event_mgr.emit(
+                                db, run_id, "run.phase",
+                                {"phase": "verifying", "label": f"Verifying: {verify_cmd[:60]}", "step": step + 1, "max_steps": max_steps},
+                            )
+                            v_code, v_out, v_err = await sandbox.execute(verify_cmd, timeout=120)
+                            v_combined = scrub_secrets(
+                                "\n".join(p for p in (v_out.strip(), v_err.strip()) if p)
+                            )[:3000]
+                            passed = (v_code == 0)
+                            await self.event_mgr.emit(
+                                db, run_id, "run.verified",
+                                {"passed": passed, "command": verify_cmd, "exit_code": v_code, "output": v_combined[:500]},
+                            )
+                            if not passed:
+                                verify_attempts += 1
+                                files_modified_in_run = False
+                                if full_content:
+                                    db.add(Message(
+                                        session_id=session_id,
+                                        role="assistant",
+                                        content=full_content,
+                                        thinking=full_thinking if full_thinking else None,
+                                    ))
+                                db.add(Message(
+                                    session_id=session_id,
+                                    role="system",
+                                    content=(
+                                        f"AUTO-VERIFY FAILED (attempt {verify_attempts}/{verify_max_retries}) "
+                                        f"for `{verify_cmd}` (exit code {v_code}):\n{v_combined}\n\n"
+                                        "Inspect and fix the failing issues before concluding."
+                                    ),
+                                ))
+                                db.commit()
+                                continue
+
                         # Model finished reasoning and returned final text response
                         run = db.get(Run, run_id)
                         elapsed_ms = (
@@ -441,6 +493,10 @@ class RunManager:
                         run_id=run_id,
                         sandbox=sandbox,
                         db=db,
+                        provider=active_provider,
+                        model_name=model_name,
+                        cancel_evt=cancel_evt,
+                        deadline=deadline,
                     )
 
                     # Evaluate approvals and loop guards for each proposed call.
@@ -604,6 +660,8 @@ class RunManager:
                             tool_record.error = result_str
                         else:
                             result_str = result.content
+                            if not result.is_error and fn_name in ("write_file", "edit_file", "delete_file"):
+                                files_modified_in_run = True
                             try:
                                 loop_guard.record_result(is_error=result.is_error)
                             except StalledExecutionError as se:

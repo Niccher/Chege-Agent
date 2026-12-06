@@ -21,7 +21,7 @@ services:
 
   chege-agent:
     build: .
-    image: chege-agent-web:0.2.1
+    image: chege-agent-web:0.3.0
     container_name: chege-agent-web
     ports:
       # Loopback only — the app has no authentication by design.

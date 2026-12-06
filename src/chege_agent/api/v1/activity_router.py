@@ -63,6 +63,8 @@ def summarize_tool_call(tool: str, args: dict) -> str:
         return f"Found symbol definitions for “{_short(args.get('name'), 80)}”"
     if name == "read_skill":
         return f"Loaded skill “{_short(args.get('name'), 80)}”"
+    if name == "spawn_subagent":
+        return f"Delegated research subagent: {_short(args.get('task'), 120)}"
     if name == "git_diff":
         return f"Viewed git diff{' for ' + path if path else ''}"
     if name == "git_status":

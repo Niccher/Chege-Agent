@@ -26,6 +26,7 @@ PURPOSES = {
     "file_outline": "List classes, functions, methods, and line ranges in a source file.",
     "find_symbol": "Find symbol definitions across workspace files without reading whole files.",
     "read_skill": "Load reusable project or global workflow skill instructions on demand.",
+    "spawn_subagent": "Delegate a read-only codebase research task to an isolated subagent.",
     "git_diff": "Show uncommitted changes in the project's Git repository.",
     "git_status": "Show the current Git status (changed and untracked files).",
     "git_commit": "Commit changes to the project's Git repository. Always requires confirmation.",

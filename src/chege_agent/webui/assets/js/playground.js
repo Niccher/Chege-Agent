@@ -646,6 +646,10 @@
       },
       'tool.approval_required': (d) => { renderApprovals(d.pending); addActivity('tool.approval_required', (d.pending || []).map((p) => p.tool_name || p.tool).join(', ')); },
       'tool.ask_user': (d) => { renderAskUser(d); addActivity('tool.ask_user', d.question || ''); },
+      'run.verified': (d) => {
+        const msg = d.passed ? `Verification passed: ${d.command || ''}` : `Verification failed (exit ${d.exit_code}): ${d.command || ''}`;
+        addActivity('run.phase', msg);
+      },
       'todo.updated': (d) => { renderTodos(d.todos || []); addActivity('todo.updated', `${(d.todos || []).length} task(s)`, (d.todos || []).map((t) => `${t.status}: ${t.title}`).join('\n')); loadContext(); },
       'run.completed': () => finishRun('Completed', 'ok'),
       'run.failed': (d) => { finishRun('Failed', 'bad'); addActivity('run.failed', d.error || 'Run failed'); Chege.alertBox(d.error || 'Run failed', 'danger'); },
@@ -748,7 +752,7 @@
       select.innerHTML = state.sessions.map((s) => `<option value="${esc(s.id)}">${esc(s.title)}</option>`).join('');
       if (state.sessions.length) await loadSession($('session-select').value || state.sessions[0].id);
       else { state.session = null; renderTodos([]); $('project-context').innerHTML = '<p class="small text-muted">No threads yet — create one to start chatting.</p>'; }
-      loadFiles(); loadDiff(); loadTools();
+      loadFiles(); loadDiff(); loadTools(); loadProjectVerifyCommand();
     } catch (e) { Chege.alertBox(e.message, 'danger'); }
   }
 
@@ -987,6 +991,28 @@
     } catch (e) { Chege.alertBox(e.message, 'danger'); }
   }
 
+  async function loadProjectVerifyCommand() {
+    const input = $('verify-command-input');
+    if (!input || !state.project) return;
+    try {
+      const data = await Chege.api(`/projects/${encodeURIComponent(state.project)}`);
+      const cfg = JSON.parse((data.project && data.project.settings_json) || '{}');
+      input.value = cfg.verify_command || '';
+    } catch (_) { input.value = ''; }
+  }
+
+  async function saveVerifyCommand() {
+    if (!state.project) return;
+    const input = $('verify-command-input');
+    const cmd = (input ? input.value : '').trim();
+    try {
+      await Chege.api(`/projects/${encodeURIComponent(state.project)}/settings`, {
+        method: 'PUT', body: { verify_command: cmd }
+      });
+      Chege.alertBox(cmd ? `Auto-verify enabled: ${cmd}` : 'Auto-verify disabled.', 'success');
+    } catch (e) { Chege.alertBox('Could not save verify command: ' + e.message, 'danger'); }
+  }
+
   async function commit() {
     if (!state.project) return;
     try {
@@ -1113,6 +1139,7 @@
       } catch (e) { Chege.alertBox(e.message, 'warning'); }
     });
     $('commit-btn').addEventListener('click', commit);
+    $('save-verify-btn')?.addEventListener('click', saveVerifyCommand);
     $('delete-thread-btn').addEventListener('click', deleteThread);
     $('delete-project-btn').addEventListener('click', deleteProject);
     $('refresh-files').addEventListener('click', () => { loadFiles(); loadDiff(); });

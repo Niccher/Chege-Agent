@@ -39,6 +39,17 @@ class UpsertPolicyRequest(BaseModel):
     action: str = Field(description="Policy action: 'allow', 'ask', or 'deny'")
 
 
+class UpdateProjectSettingsRequest(BaseModel):
+    verify_command: str | None = Field(
+        default=None,
+        description="Optional shell command run in the project sandbox after edits (e.g. 'pytest -q'). Empty string clears it.",
+    )
+    verify_max_retries: int | None = Field(
+        default=None,
+        description="Maximum auto-verify fix attempts per run (1-3).",
+    )
+
+
 @router.get("")
 def list_projects(db: Session = Depends(get_db_session)):
     projects = db.exec(select(Project).order_by(Project.created_at.desc())).all()
@@ -264,3 +275,44 @@ def delete_project_policy(
     db.delete(existing)
     db.commit()
     return {"status": "deleted", "tool_name": tool_name}
+
+
+@router.put("/{project_slug}/settings")
+def update_project_settings(
+    project_slug: str,
+    request: UpdateProjectSettingsRequest,
+    db: Session = Depends(get_db_session),
+):
+    """Update per-project settings such as the Auto-Verify command."""
+    import json
+
+    project = db.exec(select(Project).where(Project.slug == project_slug)).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    try:
+        current = json.loads(project.settings_json or "{}")
+        if not isinstance(current, dict):
+            current = {}
+    except ValueError:
+        current = {}
+
+    if request.verify_command is not None:
+        cmd = request.verify_command.strip()
+        if not cmd:
+            current.pop("verify_command", None)
+        else:
+            if len(cmd) > 500 or any(c in cmd for c in ("\n", "\r", "\0")):
+                raise HTTPException(status_code=400, detail="verify_command must be a single line <= 500 chars.")
+            current["verify_command"] = cmd
+
+    if request.verify_max_retries is not None:
+        if request.verify_max_retries < 1 or request.verify_max_retries > 3:
+            raise HTTPException(status_code=400, detail="verify_max_retries must be between 1 and 3.")
+        current["verify_max_retries"] = int(request.verify_max_retries)
+
+    project.settings_json = json.dumps(current)
+    db.add(project)
+    db.commit()
+    db.refresh(project)
+    return {"status": "ok", "settings": current, "project": project.model_dump()}

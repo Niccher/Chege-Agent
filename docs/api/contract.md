@@ -205,12 +205,17 @@ Capability fields on `/models/overview` include `capabilities`, `supports_tools`
 
 `var/data/settings.json` is written atomically with mode `0600`. `POST /settings` is intentionally not exposed. Secrets (the OpenAI API key) are masked and never echoed back. Appearance/theme is a browser-only setting (localStorage key `lte-theme`) and is never sent to the server.
 
-## Interactive User Replies & Per-Project Approval Policies
+## Interactive User Replies, MCP Servers & Per-Project Settings/Policies
 
 - `POST /api/v1/runs/{run_id}/reply` — submits `{"reply": "...", "call_id": "..."}` for a run in `awaiting_input` status (triggered by `ask_user`), scrubs secrets, records the tool response with matching `llm_call_id`, and resumes execution. Returns `404` if run not found, `400` if reply is empty/oversized (>16 KB), and `409` if run is not `awaiting_input`.
 - `GET /api/v1/projects/{project_slug}/policies` — lists per-project `ApprovalPolicy` overrides.
 - `PUT /api/v1/projects/{project_slug}/policies/{tool_name}` — upserts a policy (`{"action": "allow" | "ask" | "deny"}`). Project policies never override global disabled tools or required `prompt_once` grants.
 - `DELETE /api/v1/projects/{project_slug}/policies/{tool_name}` — removes a project policy override.
+- `PUT /api/v1/projects/{project_slug}/settings` — updates per-project settings (`{"verify_command": "pytest -q", "verify_max_retries": 2}`) for the Auto-Verify loop.
+- `GET /api/v1/mcp` — lists configured external MCP servers (credentials masked) with live connection status and discovered tool counts.
+- `POST /api/v1/mcp` — creates/updates an MCP server (`stdio`, `sse`, or `streamable_http`), persists atomically (`0600`), and connects if enabled.
+- `POST /api/v1/mcp/{name}/reload` — reconnects and refreshes registered `mcp__<name>__*` tools.
+- `DELETE /api/v1/mcp/{name}` — disconnects, unregisters tools, and removes server config.
 
 Editable fields and their defaults:
 

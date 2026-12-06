@@ -5,6 +5,21 @@ All notable changes to Chege Agent are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-06
+
+### Added
+- **Wave 1 — Full MCP Client & Interactive UI:**
+  - `MCPManager` (`stdio`, `sse`, `streamable_http` transports), atomic `0600` config persistence (`var/data/mcp_servers.json`), secret masking, SSRF metadata checks, and dynamic `mcp__<server>__<tool>` registration with secret scrubbing.
+  - `/api/v1/mcp` endpoints (`GET`, `POST`, `POST /{name}/reload`, `DELETE /{name}`) and **External MCP servers** panel on `/tools`.
+  - Playground UI wired to `POST /api/v1/runs/{run_id}/reply` (live `ask_user` replies) and per-project `ApprovalPolicy` (`Default | Allow | Ask | Deny`) controls in the Tools tab.
+- **Wave 2 — Context Intelligence:**
+  - AST & polyglot symbol navigation tools: `file_outline` and `find_symbol` (Python `ast` + JS/TS/Go/Rust/JVM/C extractors).
+  - Reusable project & global skills (`.chege/skills/` and `var/data/skills/`) with lean 1-line prompt index and on-demand `read_skill` tool.
+  - Auto-Compaction (context summarization at ~75% prompt budget) with tool-pair boundary safety, deterministic fallback, and `Session.summary_text` persistence.
+- **Wave 3 — Autonomous Engineering:**
+  - Read-only research subagent tool (`spawn_subagent`) with isolated context, strict READ-only allowlist, recursion prevention, step/time caps, and secret scrubbing.
+  - Per-project Auto-Verify loop (`PUT /api/v1/projects/{slug}/settings` + Playground Actions UI) that runs `verify_command` in the sandbox after file edits and feeds failures back until passing or retry cap.
+
 ## [0.2.1] - 2026-12-06
 
 ### Added

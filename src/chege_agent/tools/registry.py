@@ -25,6 +25,7 @@ from chege_agent.tools.interactive_tools import AskUserTool, TodoWriteTool
 from chege_agent.tools.memory_tools import MemoryUpdateTool
 from chege_agent.tools.search_tools import GrepTool
 from chege_agent.tools.skill_tools import ReadSkillTool
+from chege_agent.tools.subagent_tools import SpawnSubagentTool
 from chege_agent.tools.web_tools import WebFetchTool, WebSearchTool
 
 
@@ -78,6 +79,7 @@ class ToolRegistry:
             FileOutlineTool(),
             FindSymbolTool(),
             ReadSkillTool(),
+            SpawnSubagentTool(),
             GitDiffTool(),
             GitStatusTool(),
             GitCommitTool(),

@@ -191,6 +191,14 @@
                   <h6>Commit changes</h6>
                   <input id="commit-message" class="form-control form-control-sm mb-2" placeholder="Commit message">
                   <button id="commit-btn" class="btn btn-sm btn-success mb-4"><i class="fas fa-check"></i> Commit</button>
+
+                  <h6>Auto-verify command</h6>
+                  <p class="small text-muted mb-1">Optional test command run automatically in the sandbox after file edits (e.g. <code>pytest -q</code>).</p>
+                  <div class="input-group input-group-sm mb-4">
+                    <input id="verify-command-input" class="form-control" placeholder="e.g. pytest -q (blank = off)">
+                    <button id="save-verify-btn" class="btn btn-outline-primary" type="button"><i class="fas fa-floppy-disk"></i> Save</button>
+                  </div>
+
                   <h6>Safety net</h6>
                   <p class="small text-muted">Every run creates an automatic checkpoint. Revert restores the workspace to the
                     state before the current run; dirty work is saved to a safety stash first.</p>
