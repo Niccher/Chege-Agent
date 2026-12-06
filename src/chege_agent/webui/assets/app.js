@@ -364,8 +364,8 @@
               ${navItem('/guide', 'fas fa-book', 'How it works', active)}
               ${navItem('/app', 'fas fa-terminal', 'Playground', active)}
               ${navItem('/tools', 'fas fa-wrench', 'Tools & activity', active)}
-              <li class="nav-item"><a href="/notifications" class="nav-link${notifActive} d-flex align-items-center justify-content-between">
-                <span><i class="nav-icon fas fa-bell"></i><span>Notifications</span></span>
+              <li class="nav-item"><a href="/notifications" class="nav-link${notifActive} d-flex align-items-center justify-content-between gap-2 text-nowrap">
+                <span class="d-inline-flex align-items-center"><i class="nav-icon fas fa-bell"></i><span>Alerts</span></span>
                 <span id="chege-sidebar-notif-badge" class="badge bg-danger rounded-pill d-none">0</span>
               </a></li>
               ${navItem('/api', 'fas fa-plug', 'API reference', active)}

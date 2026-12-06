@@ -1,8 +1,12 @@
+import base64
 from datetime import datetime, timezone
 import mimetypes
 from pathlib import Path
+import re
 import subprocess
+import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 from chege_agent.core.config import Settings, get_settings
@@ -284,3 +288,117 @@ def commit_workspace(
     res = subprocess.run(["git", "commit", "-m", request.message], cwd=work_dir, capture_output=True, text=True)
     status_str = "success" if res.returncode == 0 else "error"
     return {"status": status_str, "output": (res.stdout or res.stderr).strip()}
+
+
+_ALLOWED_IMAGE_MIMES: dict[str, str] = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+}
+_ALLOWED_IMAGE_EXTS: dict[str, str] = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
+_MAX_IMAGE_UPLOAD_BYTES = 10 * 1024 * 1024
+
+
+class UploadImageRequest(BaseModel):
+    project_slug: str
+    filename: str = Field(default="pasted-image.png")
+    mime_type: str = Field(default="image/png")
+    data_base64: str = Field(description="Raw base64 or data:image/...;base64,... payload")
+
+
+@router.post("/upload")
+def upload_project_image(
+    request: UploadImageRequest,
+    settings: Settings = Depends(get_settings),
+    db: Session = Depends(get_db_session),
+):
+    """Save an uploaded or clipboard-pasted image under .chege/uploads/ in the project workspace."""
+    project = db.exec(select(Project).where(Project.slug == request.project_slug)).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    mime = (request.mime_type or "").split(";")[0].strip().lower()
+    raw_b64 = (request.data_base64 or "").strip()
+    if raw_b64.startswith("data:"):
+        header, _, b64_part = raw_b64.partition(",")
+        if ";base64" not in header.lower():
+            raise HTTPException(status_code=400, detail="Only base64-encoded image uploads are supported")
+        mime_from_header = header[5:].split(";")[0].strip().lower()
+        if mime_from_header:
+            mime = mime_from_header
+        raw_b64 = b64_part.strip()
+
+    if mime not in _ALLOWED_IMAGE_MIMES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported image type '{mime}'. Allowed: PNG, JPEG, WEBP, GIF.",
+        )
+
+    try:
+        img_bytes = base64.b64decode(raw_b64, validate=True)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid base64 image payload")
+
+    if not img_bytes:
+        raise HTTPException(status_code=400, detail="Image payload is empty")
+    if len(img_bytes) > _MAX_IMAGE_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Image exceeds the 10 MB upload limit")
+
+    base_name = Path(request.filename or "image").stem
+    safe_stem = re.sub(r"[^a-zA-Z0-9._-]+", "-", base_name).strip(".-")[:48] or "image"
+    ext = _ALLOWED_IMAGE_MIMES[mime]
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    unique = uuid.uuid4().hex[:6]
+    rel_path = f".chege/uploads/{stamp}-{unique}-{safe_stem}{ext}"
+
+    work_dir = settings.project_root(request.project_slug)
+    try:
+        dest = resolve_in(work_dir, rel_path)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(img_bytes)
+    return {
+        "attachment": {
+            "path": rel_path,
+            "name": f"{safe_stem}{ext}",
+            "mime_type": mime,
+            "size_bytes": len(img_bytes),
+        }
+    }
+
+
+@router.get("/media")
+def get_project_media(
+    project_slug: str = Query(...),
+    path: str = Query(...),
+    settings: Settings = Depends(get_settings),
+    db: Session = Depends(get_db_session),
+):
+    """Serve an image file from the project workspace for chat thumbnails."""
+    project = db.exec(select(Project).where(Project.slug == project_slug)).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    work_dir = settings.project_root(project_slug)
+    try:
+        target = resolve_in(work_dir, path)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    if not target.exists() or not target.is_file():
+        raise HTTPException(status_code=404, detail="Image not found")
+
+    mime = _ALLOWED_IMAGE_EXTS.get(target.suffix.lower())
+    if not mime:
+        raise HTTPException(status_code=400, detail="Only image files may be served from /media")
+
+    return FileResponse(str(target), media_type=mime)

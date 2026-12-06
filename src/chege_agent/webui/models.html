@@ -97,9 +97,15 @@
                 <input id="ollama-tag" class="form-control" placeholder="qwen2.5:1.5b">
                 <button id="ollama-pull" class="btn btn-primary" type="button"><i class="fas fa-download"></i> Pull</button>
               </div>
-              <span class="chege-setting-help">Use a valid Ollama tag such as <code>llama3.2:3b</code> or <code>qwen2.5:7b-instruct</code>.</span>
+              <span class="chege-setting-help">Use a valid Ollama tag such as <code>qwen3:8b</code>, <code>qwen2.5-coder:7b</code>, or <code>qwen2.5vl:3b</code>.</span>
               <div class="chege-progress mt-3"><div class="chege-progress-bar" id="ollama-progress-bar"></div></div>
               <div class="chege-progress-label" id="ollama-progress">Ready.</div>
+              <hr>
+              <div class="d-flex justify-content-between align-items-center mb-2">
+                <strong class="small">Recommended Ollama Coding &amp; Vision Models</strong>
+                <span class="badge bg-info-subtle text-info-emphasis">One-click pull</span>
+              </div>
+              <div id="ollama-recommended-list" class="model-catalog-list"><div class="text-muted small">Loading…</div></div>
             </div>
           </div>
         </div>
@@ -107,7 +113,7 @@
 
       <div class="chege-settings-card mt-3" id="hf-catalog">
         <div class="card-header">
-          <h3 class="mb-0"><i class="fas fa-cloud-arrow-down chege-section-icon"></i>Hugging Face GGUF catalog</h3>
+          <h3 class="mb-0"><i class="fas fa-cloud-arrow-down chege-section-icon"></i>Hugging Face GGUF catalog (for llama.cpp)</h3>
           <span class="chege-status-badge">Direct downloads</span>
         </div>
         <div class="card-body">
@@ -131,24 +137,23 @@
 
       <div class="chege-settings-card mt-3">
         <div class="card-header">
-          <h3 class="mb-0"><i class="fas fa-circle-info chege-section-icon"></i>How selection works</h3>
-          <span class="chege-status-badge">Applies to new runs</span>
+          <h3 class="mb-0"><i class="fas fa-circle-info chege-section-icon"></i>Ollama vs. llama.cpp — how they differ</h3>
+          <span class="chege-status-badge">Separate local stores</span>
         </div>
         <div class="card-body">
-          <p class="mb-2">Your selection is saved immediately to <code>data/settings.json</code>, makes that provider active,
-            and is used for every new run — no extra save step needed.</p>
+          <p class="mb-2"><strong>Ollama</strong> and <strong>llama.cpp</strong> are two independent local inference engines with
+            <strong>separate model stores</strong> — downloading a model in one does not automatically install it in the other.
+            Your selection is saved immediately to <code>data/settings.json</code> and used for every new run.</p>
           <ul class="mb-0 ps-3">
-            <li><b><code>llama_cpp</code> (llama.cpp):</b> choosing a model restarts <code>llama-server</code> on the host via
-              <code>bash scripts/llamacpp.sh restart</code>, then the new model is used immediately. Host-server knobs
-              (<code>llamacpp_ctx</code>, <code>llamacpp_model</code>, host/port, <code>n_gpu_layers</code>) require that restart too.</li>
-            <li><b><code>ollama</code> (Ollama):</b> choosing a model tag is instant — Ollama switches per request and becomes
-              the default provider.</li>
-            <li><b><code>openai</code> (OpenAI-compatible):</b> base URL, model and max tokens are configured in the
-              Settings console; the API key is masked and never echoed back.</li>
-            <li>You can still override the provider and model per run in the Playground's selectors.</li>
-            <li>Per-runner configuration (URLs, model names, context sizes) lives in the
-              <a href="/settings">Settings console</a>: only the selected runner's settings are used. Other changes apply
-              to the next run (or immediately, where labelled); <code>Save as defaults</code> also persists them.</li>
+            <li><b><code>ollama</code> (Ollama, port <code>:11434</code>):</b> manages models by tag (e.g. <code>qwen3:8b</code>,
+              <code>qwen2.5-coder:7b</code>, <code>qwen2.5vl:3b</code>). Switching models is instant per request, and vision tags
+              work out of the box for pasted screenshots and the <code>inspect_image</code> tool.</li>
+            <li><b><code>llama_cpp</code> (llama.cpp, port <code>:8080</code>):</b> runs raw <code>.gguf</code> files downloaded from
+              Hugging Face (e.g. <code>Qwen3-8B-Q4_K_M.gguf</code>). Choosing a different GGUF restarts <code>llama-server</code> on the
+              host via <code>bash scripts/llamacpp.sh restart</code>. Vision GGUFs require a matching <code>mmproj</code> file.</li>
+            <li><b><code>openai</code> / Cloud providers:</b> base URL, model, and API key are configured in the
+              <a href="/settings">Settings console</a>; keys are masked and never echoed back.</li>
+            <li>You can override the provider, model, and <code>Think</code> mode per run in the Playground's selectors.</li>
           </ul>
         </div>
       </div>

@@ -21,6 +21,40 @@ class InternalMessage:
     tool_calls: list[dict] | None = None
     tool_call_id: str | None = None
     tool_name: str | None = None
+    images: list[dict] | None = None  # [{"mime_type": "image/png", "data": "<base64>", "path": "..."}]
+
+
+_VISION_MODEL_HINTS = (
+    "vl",
+    "vision",
+    "gemma3",
+    "llava",
+    "minicpm-v",
+    "moondream",
+    "bakllava",
+    "pixtral",
+    "gpt-4o",
+    "gpt-4.1",
+    "gpt-5",
+    "o1",
+    "o3",
+    "o4",
+    "claude-3",
+    "claude-4",
+    "claude-sonnet",
+    "claude-opus",
+    "claude-haiku",
+    "gemini",
+    "grok-2-vision",
+    "grok-3",
+    "grok-4",
+)
+
+
+def model_supports_vision(model_name: str) -> bool:
+    """Best-effort check whether a model accepts native multimodal image parts."""
+    name = (model_name or "").lower()
+    return any(hint in name for hint in _VISION_MODEL_HINTS)
 
 
 @dataclass

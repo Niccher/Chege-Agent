@@ -1,8 +1,10 @@
+import base64
 import json
 from pathlib import Path
 from chege_agent.agent.compaction import slice_unsummarized
 from chege_agent.db.models import Message, Project, Session as DBSession
 from chege_agent.providers.base import InternalMessage
+from chege_agent.security.paths import resolve_in
 from chege_agent.tools.skill_tools import discover_skills
 
 
@@ -95,6 +97,7 @@ class ContextBuilder:
             "- If a required compiler, runtime, or CLI tool is missing in the sandbox (check with `which <bin>` or `command -v <bin>`), call `install_package` (e.g. apt: ['gcc', 'g++']) to install it into the project sandbox instead of giving up.",
             "- If the user asks you to create, edit, read, delete, compile, run or test files, call the corresponding tool. Do not describe a file write or shell command in prose and stop.",
             "- Never present a tool invocation as a shell snippet, `write_file path ...` line, or code block. A response that only describes tool commands without calling a tool is incomplete.",
+            "- When the user attaches an image or references an image file in the workspace (e.g. `.chege/uploads/...`) and you cannot view images natively, call `inspect_image` with that path to read its contents.",
             "- Keep internal reasoning brief and decisive: once you know the next tool call or answer, emit it immediately without second-guessing or restating what you already observed.",
         ])
         if not use_native_tools:
@@ -156,6 +159,40 @@ class ContextBuilder:
             if msg.role == "assistant" and not content.strip() and not tool_calls:
                 continue
 
+            images: list[dict] | None = None
+            raw_media = getattr(msg, "media_json", None)
+            if raw_media and msg.role == "user":
+                try:
+                    items = json.loads(raw_media)
+                except Exception:
+                    items = []
+                if isinstance(items, list) and items:
+                    loaded_images: list[dict] = []
+                    attached_paths: list[str] = []
+                    for item in items:
+                        if not isinstance(item, dict) or not item.get("path"):
+                            continue
+                        rel_path = str(item["path"])
+                        attached_paths.append(rel_path)
+                        # Only base64-load recent user images (last 4 turns) to keep payloads lean
+                        if idx <= 6:
+                            try:
+                                img_file = resolve_in(self.workspace_root, rel_path)
+                                if img_file.exists() and img_file.is_file() and img_file.stat().st_size <= 10 * 1024 * 1024:
+                                    loaded_images.append({
+                                        "path": rel_path,
+                                        "mime_type": str(item.get("mime_type") or "image/png"),
+                                        "data": base64.b64encode(img_file.read_bytes()).decode("ascii"),
+                                    })
+                            except Exception:
+                                pass
+                    if attached_paths:
+                        paths_note = "\n\n[Attached image(s) saved in workspace: " + ", ".join(attached_paths) + "]"
+                        if paths_note not in content:
+                            content = (content + paths_note).strip()
+                    if loaded_images:
+                        images = loaded_images
+
             item_tokens = estimate_tokens(content)
             if accumulated_tokens + item_tokens > remaining_budget:
                 # Truncate older context if budget is exceeded
@@ -170,6 +207,7 @@ class ContextBuilder:
                     tool_calls=tool_calls,
                     tool_call_id=msg.tool_call_id,
                     tool_name=msg.tool_name,
+                    images=images,
                 )
             )
 

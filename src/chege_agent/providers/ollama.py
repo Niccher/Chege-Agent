@@ -8,6 +8,7 @@ from chege_agent.providers.base import (
     ModelInfo,
     ModelOptions,
     Provider,
+    model_supports_vision,
 )
 
 logger = get_logger("provider.ollama")
@@ -66,9 +67,14 @@ class OllamaProvider(Provider):
         options: ModelOptions,
     ) -> AsyncIterator[ChatChunk]:
         # Convert internal messages to Ollama format
+        vision_ok = model_supports_vision(model)
         ollama_messages = []
         for m in messages:
             msg_dict: dict = {"role": m.role, "content": m.content}
+            if vision_ok and m.images:
+                img_b64 = [img["data"] for img in m.images if isinstance(img, dict) and img.get("data")]
+                if img_b64:
+                    msg_dict["images"] = img_b64
             if m.tool_calls:
                 normalized_calls = []
                 for tc in m.tool_calls:

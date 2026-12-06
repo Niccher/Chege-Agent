@@ -211,6 +211,7 @@ def fork_session(
             tool_call_id=m.tool_call_id,
             tool_name=m.tool_name,
             metrics_json=m.metrics_json,
+            media_json=m.media_json,
         )
         db.add(copied_msg)
         copied_count += 1

@@ -84,9 +84,12 @@
               <div id="resume-zone" class="px-3 d-none"></div>
 
               <div class="composer">
+                <div id="pending-attachments" class="pending-attachments d-none"></div>
                 <div class="composer-row">
-                  <textarea id="prompt-input" class="form-control" placeholder="Ask the agent to build, fix or explain something…"></textarea>
+                  <textarea id="prompt-input" class="form-control" placeholder="Ask the agent to build, fix, or explain something… (paste an image with Ctrl+V)"></textarea>
+                  <input id="image-upload-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple class="d-none">
                   <div class="composer-actions">
+                    <button id="attach-image-btn" type="button" class="btn btn-outline-secondary composer-action-btn" title="Attach image (or paste with Ctrl+V)"><i class="fas fa-image"></i></button>
                     <button id="send-btn" type="button" class="btn btn-primary composer-action-btn"><i class="fas fa-paper-plane"></i><span>Send</span></button>
                     <button id="cancel-btn" type="button" class="btn btn-danger composer-action-btn d-none" title="Stop current run"><i class="fas fa-stop"></i><span>Stop</span></button>
                   </div>

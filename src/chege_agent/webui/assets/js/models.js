@@ -229,6 +229,26 @@
             </div>`;
           }).join('')
         : '<div class="text-muted small">Catalog unavailable.</div>';
+
+      const ollamaHost = $('ollama-recommended-list');
+      if (ollamaHost) {
+        const olModels = data.ollama_models || [];
+        ollamaHost.innerHTML = olModels.length
+          ? olModels.map((m) => `<div class="model-catalog-row">
+              <div class="model-catalog-main">
+                <span class="model-catalog-title">${esc(m.name)}${m.recommended ? ' <span class="badge bg-success">Recommended</span>' : ''}</span>
+                <span class="model-catalog-meta"><code>${esc(m.tag)}</code> · ${esc(m.size_label || '')}</span>
+                ${catalogBadges(m.capabilities)}
+                <span class="chege-setting-help">${esc(m.notes || '')}</span>
+              </div>
+              <div class="model-catalog-actions">
+                <button class="btn btn-sm btn-outline-primary" type="button" data-ollama-pull="${esc(m.tag)}">
+                  <i class="fas fa-download"></i> Pull
+                </button>
+              </div>
+            </div>`).join('')
+          : '<div class="text-muted small">No Ollama recommendations configured.</div>';
+      }
     } catch (e) {
       $('catalog-list').innerHTML = '<div class="text-danger small">Could not load catalog: ' + esc(e.message) + '</div>';
     }
@@ -271,6 +291,13 @@
       const catalogBtn = event.target.closest('[data-catalog-url]');
       if (catalogBtn) {
         startCatalogDownload(catalogBtn.dataset.catalogUrl, catalogBtn.dataset.catalogName);
+        return;
+      }
+      const ollamaPullBtn = event.target.closest('[data-ollama-pull]');
+      if (ollamaPullBtn) {
+        const tag = ollamaPullBtn.dataset.ollamaPull;
+        if ($('ollama-tag')) $('ollama-tag').value = tag;
+        stream('/models/ollama/pull', { name: tag }, 'ollama');
         return;
       }
       const btn = event.target.closest('[data-model-action]');

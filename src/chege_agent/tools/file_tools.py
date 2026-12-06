@@ -314,3 +314,127 @@ class ListFilesTool(BaseTool):
             content=f"Files in '{args.directory}' ({len(files)} total):\n" + "\n".join(result_lines),
             truncated=truncated,
         )
+
+
+# ---------------------------------------------------------------------------
+# Vision: inspect_image (delegates workspace/uploaded images to a vision model)
+# ---------------------------------------------------------------------------
+
+_VISION_MODEL_PATTERNS = (
+    "qwen2.5vl",
+    "qwen2.5-vl",
+    "qwen2-vl",
+    "llama3.2-vision",
+    "gemma3",
+    "llava",
+    "minicpm-v",
+    "moondream",
+    "bakllava",
+    "pixtral",
+)
+_INSPECT_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+_INSPECT_IMAGE_MAX_BYTES = 10 * 1024 * 1024
+
+
+class InspectImageInput(BaseModel):
+    path: str = Field(description="Relative path to the image inside the workspace (e.g. '.chege/uploads/screenshot.png').")
+    question: str = Field(
+        default="Describe this image in detail and transcribe any visible text, code, or error messages verbatim.",
+        description="What to extract or check in the image.",
+    )
+
+
+class InspectImageTool(BaseTool):
+    name = "inspect_image"
+    description = (
+        "Inspect an image file (.png, .jpg, .webp, .gif) inside the workspace using a local vision model "
+        "to transcribe text/code/errors or describe UI screenshots."
+    )
+    risk = RiskLevel.READ
+    args_model = InspectImageInput
+
+    @staticmethod
+    def _pick_vision_model(installed_names: list[str]) -> str | None:
+        for pat in _VISION_MODEL_PATTERNS:
+            for name in installed_names:
+                if pat in name.lower():
+                    return name
+        return None
+
+    async def run(self, ctx: ToolContext, args: InspectImageInput) -> ToolResult:
+        import base64
+        import ollama
+        from chege_agent.core.config import get_settings
+
+        try:
+            full_path = resolve_in(ctx.workspace_root, args.path)
+        except Exception as e:
+            return ToolResult(content=f"ERROR: {e}", is_error=True)
+
+        if not full_path.exists() or not full_path.is_file():
+            return ToolResult(content=f"ERROR: Image '{args.path}' does not exist.", is_error=True)
+
+        if full_path.suffix.lower() not in _INSPECT_IMAGE_EXTS:
+            return ToolResult(
+                content=f"ERROR: '{args.path}' is not a supported image format (.png, .jpg, .jpeg, .webp, .gif).",
+                is_error=True,
+            )
+
+        size = full_path.stat().st_size
+        if size > _INSPECT_IMAGE_MAX_BYTES:
+            return ToolResult(
+                content=f"ERROR: Image '{args.path}' is too large ({size} bytes; max 10 MB).",
+                is_error=True,
+            )
+
+        settings = get_settings()
+        client = ollama.AsyncClient(host=settings.ollama_url.rstrip("/"), timeout=float(settings.provider_timeout_seconds or 120.0))
+        try:
+            resp = await client.list()
+            raw_models = resp.get("models", []) if isinstance(resp, dict) else getattr(resp, "models", [])
+            installed = [
+                (m.get("model", "") if isinstance(m, dict) else getattr(m, "model", ""))
+                for m in (raw_models or [])
+            ]
+            installed = [n for n in installed if n]
+        except Exception as e:
+            return ToolResult(
+                content=f"ERROR: Could not reach Ollama at {settings.ollama_url} to inspect image: {e}",
+                is_error=True,
+            )
+
+        vision_model = self._pick_vision_model(installed)
+        if not vision_model:
+            return ToolResult(
+                content=(
+                    "ERROR: No local vision model is installed in Ollama. "
+                    "Open /models and pull 'qwen2.5vl:3b' (fast, ~3.2 GB) or 'qwen2.5vl:7b' (~6 GB), then retry."
+                ),
+                is_error=True,
+            )
+
+        b64_img = base64.b64encode(full_path.read_bytes()).decode("ascii")
+        try:
+            chat_resp = await client.chat(
+                model=vision_model,
+                messages=[
+                    {
+                        "role": "user",
+                        "content": args.question.strip() or "Describe this image and transcribe any visible text or code.",
+                        "images": [b64_img],
+                    }
+                ],
+                stream=False,
+                options={"temperature": 0.1},
+            )
+            msg = chat_resp.get("message", {}) if isinstance(chat_resp, dict) else getattr(chat_resp, "message", {})
+            answer = (msg.get("content", "") if isinstance(msg, dict) else getattr(msg, "content", "")) or ""
+            answer = answer.strip()
+            if not answer:
+                return ToolResult(content=f"Vision model '{vision_model}' returned an empty description.", is_error=True)
+            return ToolResult(content=f"[Vision analysis via {vision_model} for {args.path}]\n\n{answer}")
+        except Exception as e:
+            return ToolResult(
+                content=f"ERROR: Vision inspection with '{vision_model}' failed: {e}",
+                is_error=True,
+            )

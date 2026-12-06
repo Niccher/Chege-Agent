@@ -3,7 +3,7 @@
   const state = {
     project: null, session: null, runId: null, es: null, lastSeq: 0,
     running: false,
-    providers: [], tools: [], pending: [], toolSeq: 0,
+    providers: [], tools: [], pending: [], pendingAttachments: [], toolSeq: 0,
     messages: [], todos: [], settings: null, activity: [],
     reasoning: '', reasoningStarted: false, reasoningFinished: false,
     reasoningSeq: 0, reasoningStartedAt: null, reasoningTimer: null,
@@ -382,6 +382,92 @@
     footer.appendChild(actions);
   }
 
+  function mediaUrlFor(relPath) {
+    if (!state.project || !relPath) return '';
+    return `${Chege.API}/files/media?project_slug=${encodeURIComponent(state.project)}&path=${encodeURIComponent(relPath)}`;
+  }
+
+  function parseMessageMedia(meta) {
+    if (!meta) return [];
+    if (Array.isArray(meta.attachments)) return meta.attachments;
+    if (!meta.media_json) return [];
+    try {
+      const parsed = typeof meta.media_json === 'string' ? JSON.parse(meta.media_json) : meta.media_json;
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function renderPendingAttachments() {
+    const host = $('pending-attachments');
+    if (!host) return;
+    if (!state.pendingAttachments.length) {
+      host.innerHTML = '';
+      host.classList.add('d-none');
+      return;
+    }
+    host.classList.remove('d-none');
+    host.innerHTML = state.pendingAttachments.map((att, idx) => `
+      <div class="pending-att-chip" title="${esc(att.path)}">
+        <img class="pending-att-thumb" src="${esc(att.previewUrl || mediaUrlFor(att.path))}" alt="${esc(att.name)}">
+        <span class="pending-att-name">${esc(att.name)}</span>
+        <button type="button" class="pending-att-remove" data-remove-att="${idx}" title="Remove image">&times;</button>
+      </div>
+    `).join('');
+    host.querySelectorAll('[data-remove-att]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const i = Number(btn.dataset.removeAtt);
+        if (!Number.isNaN(i)) {
+          state.pendingAttachments.splice(i, 1);
+          renderPendingAttachments();
+        }
+      });
+    });
+  }
+
+  function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Could not read image file'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function uploadImageFiles(fileList) {
+    if (!state.project) {
+      Chege.alertBox('Select or create a project before attaching images.', 'warning');
+      return;
+    }
+    const files = Array.from(fileList || []).filter((f) => f && f.type && f.type.startsWith('image/'));
+    if (!files.length) return;
+    for (const file of files) {
+      if (file.size > 10 * 1024 * 1024) {
+        Chege.alertBox(`"${file.name}" exceeds the 10 MB image limit.`, 'warning');
+        continue;
+      }
+      try {
+        const dataUrl = await readFileAsDataUrl(file);
+        const res = await Chege.api('/files/upload', {
+          method: 'POST',
+          body: {
+            project_slug: state.project,
+            filename: file.name || 'pasted-image.png',
+            mime_type: file.type || 'image/png',
+            data_base64: dataUrl,
+          },
+        });
+        if (res && res.attachment) {
+          state.pendingAttachments.push({ ...res.attachment, previewUrl: dataUrl });
+          renderPendingAttachments();
+        }
+      } catch (e) {
+        Chege.alertBox('Image upload failed: ' + e.message, 'danger');
+      }
+    }
+  }
+
   function pushMessage(role, content, thinking, meta) {
     const scroll = $('chat-scroll');
     const roleLabel = role === 'user' ? 'You' : role === 'tool' ? 'Tool' : 'Agent';
@@ -419,8 +505,17 @@
       bubble = document.createElement('div');
       bubble.className = 'chat-bubble ' + (role === 'user' ? 'user' : '');
       const metaLine = messageMetaLine(meta);
+      const mediaItems = role === 'user' ? parseMessageMedia(meta) : [];
+      const mediaHtml = mediaItems.length
+        ? `<div class="message-media-grid">${mediaItems.map((att) => {
+            const url = att.previewUrl || mediaUrlFor(att.path);
+            return `<a class="message-media-link" href="${esc(mediaUrlFor(att.path) || url)}" target="_blank" rel="noopener" title="${esc(att.name || att.path)}">
+              <img class="message-media-thumb" src="${esc(url)}" alt="${esc(att.name || 'attached image')}">
+            </a>`;
+          }).join('')}</div>`
+        : '';
       bubble.innerHTML = `<div class="message-head"><span class="role">${esc(roleLabel)}</span></div>
-        <div class="message-body">${Chege.markdown(content || '')}</div>`;
+        <div class="message-body">${Chege.markdown(content || '')}${mediaHtml}</div>`;
       const footer = document.createElement('div');
       footer.className = 'message-footer';
       const metaEl = document.createElement('span');
@@ -487,6 +582,7 @@
     if (name === 'install_package') return 'fa-box-open';
     if (name === 'write_file' || name === 'edit_file') return 'fa-file-pen';
     if (name === 'read_file' || name === 'file_outline') return 'fa-file-code';
+    if (name === 'inspect_image') return 'fa-image';
     if (name === 'delete_file') return 'fa-trash';
     if (name === 'grep' || name === 'find_symbol' || name === 'list_files') return 'fa-magnifying-glass';
     if (name === 'spawn_subagent') return 'fa-robot';
@@ -1934,21 +2030,30 @@
     if (!state.session) { Chege.alertBox('Create a project and thread first', 'warning'); return; }
     if (!(await ensureNoActiveRun('sending'))) return;
     const input = $('prompt-input');
-    const prompt = input.value.trim();
-    if (!prompt) return;
+    const rawPrompt = input.value.trim();
+    const attachments = state.pendingAttachments.slice();
+    if (!rawPrompt && !attachments.length) return;
+    const prompt = rawPrompt || 'Inspect the attached image(s) and describe their contents.';
     input.value = '';
+    state.pendingAttachments = [];
+    renderPendingAttachments();
     state.lastPrompt = prompt;
     state.lastFailure = null;
     $('chat-scroll').querySelector('.empty-state')?.remove();
     $('chat-scroll').querySelectorAll('.failure-card').forEach((n) => n.remove());
     resetReasoning();
-    pushMessage('user', prompt, null, { created_at: new Date().toISOString() });
+    pushMessage('user', prompt, null, { created_at: new Date().toISOString(), attachments });
     setRunning(true);
     const modelLabel = $('model-select')?.value || 'model';
     showWaitingBubble(`Waiting for ${modelLabel}…`);
     setStatus('Starting run…', 'warn');
     setPhase('Starting run…', true);
     try {
+      const cleanAttachments = attachments.map((a) => ({
+        path: a.path,
+        name: a.name,
+        mime_type: a.mime_type,
+      }));
       const data = await Chege.api('/runs', {
         method: 'POST',
         body: {
@@ -1958,6 +2063,7 @@
           provider: $('provider-select').value || null,
           policy_mode: $('policy-select').value,
           think: selectedThinkOverride(),
+          attachments: cleanAttachments.length ? cleanAttachments : null,
         }
       });
       state.runId = data.run_id;
@@ -2234,6 +2340,22 @@
       }
     });
     $('provider-select').addEventListener('change', loadModelsForProvider);
+    $('attach-image-btn')?.addEventListener('click', () => $('image-upload-input')?.click());
+    $('image-upload-input')?.addEventListener('change', async (e) => {
+      await uploadImageFiles(e.target.files);
+      e.target.value = '';
+    });
+    $('prompt-input').addEventListener('paste', async (e) => {
+      const items = e.clipboardData && e.clipboardData.items ? Array.from(e.clipboardData.items) : [];
+      const imgFiles = items
+        .filter((item) => item.kind === 'file' && item.type && item.type.startsWith('image/'))
+        .map((item) => item.getAsFile())
+        .filter(Boolean);
+      if (imgFiles.length) {
+        e.preventDefault();
+        await uploadImageFiles(imgFiles);
+      }
+    });
     $('send-btn').addEventListener('click', sendPrompt);
     $('prompt-input').addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendPrompt(); }

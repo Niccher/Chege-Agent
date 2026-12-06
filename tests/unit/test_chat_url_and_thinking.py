@@ -145,3 +145,110 @@ async def test_run_manager_evades_thinking_loop_and_records_thinking_ms(tmp_path
         assert msgs[0].thinking_ms is not None and msgs[0].thinking_ms >= 1
         assert msgs[0].thinking is not None
         assert "Thinking interrupted:" in msgs[0].thinking
+
+
+def test_parse_text_tool_calls_handles_leading_json_with_trailing_prose(tmp_path):
+    """Models like qwen2.5-coder:7b sometimes emit raw JSON tool calls followed by prose."""
+    mgr = RunManager(provider=_LoopingThenConciseProvider(), sandbox_factory=lambda root, slug: LocalSandbox(root))
+    raw = (
+        '{"name": "list_files", "arguments": {}}\n\n'
+        "Let's proceed step-by-step:\n1. Check Existing Files:\nBefore creating new files..."
+    )
+    parsed = mgr._parse_text_tool_calls(raw)
+    assert len(parsed) == 1
+    assert parsed[0]["function"]["name"] == "list_files"
+    assert parsed[0]["function"]["arguments"] == {}
+
+    # Unregistered tool names must still be ignored
+    ignored = mgr._parse_text_tool_calls('{"name": "not_a_real_tool", "arguments": {}}\nHello')
+    assert ignored == []
+
+
+@pytest.mark.asyncio
+async def test_model_catalog_and_image_upload_media_flow(tmp_path, monkeypatch):
+    import base64
+    from chege_agent.agent.context import ContextBuilder
+    from chege_agent.providers.base import model_supports_vision
+    from chege_agent.tools.registry import ToolRegistry
+
+    monkeypatch.setenv("CHEGE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("CHEGE_WORKDIR", str(tmp_path / "workdir"))
+    monkeypatch.setenv("CHEGE_LOGS_DIR", str(tmp_path / "logs"))
+    get_settings.cache_clear()
+    init_db()
+
+    # Vision model detection
+    assert model_supports_vision("qwen2.5vl:3b") is True
+    assert model_supports_vision("gemma3:4b") is True
+    assert model_supports_vision("gpt-4o") is True
+    assert model_supports_vision("qwen2.5-coder:7b") is False
+    assert model_supports_vision("qwen3:8b") is False
+
+    # inspect_image registered in ToolRegistry
+    reg = ToolRegistry()
+    assert reg.get("inspect_image") is not None
+
+    app = create_app()
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        cat = await client.get("/api/v1/models/catalog")
+        assert cat.status_code == 200
+        cat_body = cat.json()
+        gguf_ids = {m["id"] for m in cat_body["models"]}
+        assert "qwen3-8b-q4km" in gguf_ids
+        assert "qwen3-4b-q4km" in gguf_ids
+        ollama_tags = {m["tag"] for m in cat_body["ollama_models"]}
+        assert {"qwen3:8b", "qwen2.5-coder:7b", "granite3.2:8b", "qwen3:4b", "llama3.1:8b", "qwen2.5vl:3b"}.issubset(ollama_tags)
+
+        p_resp = await client.post("/api/v1/projects", json={"name": "Vision Proj"})
+        assert p_resp.status_code == 201
+        slug = p_resp.json()["project"]["slug"]
+
+        # 1x1 PNG bytes
+        png_bytes = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
+        )
+        data_url = "data:image/png;base64," + base64.b64encode(png_bytes).decode("ascii")
+
+        up_resp = await client.post(
+            "/api/v1/files/upload",
+            json={"project_slug": slug, "filename": "error.png", "mime_type": "image/png", "data_base64": data_url},
+        )
+        assert up_resp.status_code == 200
+        att = up_resp.json()["attachment"]
+        assert att["path"].startswith(".chege/uploads/")
+        assert att["mime_type"] == "image/png"
+
+        # Invalid MIME rejected
+        bad_svg = "data:image/svg+xml;base64," + base64.b64encode(b"<svg/>").decode("ascii")
+        bad_resp = await client.post(
+            "/api/v1/files/upload",
+            json={"project_slug": slug, "filename": "evil.svg", "mime_type": "image/svg+xml", "data_base64": bad_svg},
+        )
+        assert bad_resp.status_code == 400
+
+        # Media endpoint serves uploaded image back
+        media_resp = await client.get("/api/v1/files/media", params={"project_slug": slug, "path": att["path"]})
+        assert media_resp.status_code == 200
+        assert media_resp.headers["content-type"].startswith("image/png")
+        assert media_resp.content == png_bytes
+
+        # ContextBuilder attaches image bytes + workspace path note
+        with Session(get_db_engine()) as db:
+            proj = db.exec(select(Project).where(Project.slug == slug)).first()
+            sess = DBSession(project_id=proj.id, title="Vision Thread")
+            db.add(sess)
+            db.commit()
+            db.refresh(sess)
+            msg = Message(
+                session_id=sess.id,
+                role="user",
+                content="What is in this screenshot?",
+                media_json=json.dumps([att]),
+            )
+            ctx = ContextBuilder(get_settings().project_root(slug), proj, sess)
+            assembled = ctx.assemble_messages([msg], "system")
+            user_m = assembled[-1]
+            assert att["path"] in user_m.content
+            assert user_m.images is not None and len(user_m.images) == 1
+            assert user_m.images[0]["mime_type"] == "image/png"

@@ -4,6 +4,7 @@ from chege_agent.tools.code_tools import FileOutlineTool, FindSymbolTool
 from chege_agent.tools.file_tools import (
     DeleteFileTool,
     EditFileTool,
+    InspectImageTool,
     ListFilesTool,
     ReadFileTool,
     WriteFileTool,
@@ -68,6 +69,7 @@ class ToolRegistry:
         defaults = [
             EditFileTool(),
             ReadFileTool(),
+            InspectImageTool(),
             WriteFileTool(),
             DeleteFileTool(),
             ListFilesTool(),

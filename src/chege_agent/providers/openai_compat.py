@@ -9,6 +9,7 @@ from chege_agent.providers.base import (
     ModelInfo,
     ModelOptions,
     Provider,
+    model_supports_vision,
 )
 
 logger = get_logger("provider.openai")
@@ -71,9 +72,21 @@ class OpenAICompatProvider(Provider):
         tools: list[dict],
         options: ModelOptions,
     ) -> AsyncIterator[ChatChunk]:
+        vision_ok = model_supports_vision(model)
         formatted_messages = []
         for m in messages:
-            msg: dict = {"role": m.role, "content": m.content}
+            if vision_ok and m.images and m.role == "user":
+                parts: list[dict] = [{"type": "text", "text": m.content}]
+                for img in m.images:
+                    if isinstance(img, dict) and img.get("data"):
+                        mime = img.get("mime_type") or "image/png"
+                        parts.append({
+                            "type": "image_url",
+                            "image_url": {"url": f"data:{mime};base64,{img['data']}"},
+                        })
+                msg: dict = {"role": m.role, "content": parts}
+            else:
+                msg = {"role": m.role, "content": m.content}
             if m.tool_calls:
                 msg["tool_calls"] = m.tool_calls
             if m.role == "tool" and m.tool_call_id:

@@ -64,7 +64,12 @@ Create body: `{"project_slug":"demo","title":"Main Thread"}`. `POST /sessions` a
 | POST | `/runs/{id}/revert` | `{"status":"reverted","git_ref":"..."}` (requires an automatic checkpoint) |
 | GET | `/runs/{id}/events?after=0` | SSE stream |
 
-Start body: `{"session_id":"...","prompt":"...","model":"qwen2.5-coder:latest","provider":"llama_cpp","policy_mode":"auto_edit","max_steps":50,"think":null}` (`think` is optional: `true`, `false`, or `null` for provider default, and is preserved across tool approval pauses and `ask_user` replies).
+Start body: `{"session_id":"...","prompt":"...","model":"qwen2.5-coder:latest","provider":"llama_cpp","policy_mode":"auto_edit","max_steps":50,"think":null,"attachments":[{"path":".chege/uploads/...","name":"...","mime_type":"image/png"}]}` (`think` and `attachments` are optional; `think` is preserved across tool approval pauses and `ask_user` replies).
+
+### Image uploads & media — `/api/v1/files`
+
+- `POST /api/v1/files/upload` — accepts `{"project_slug":"...","filename":"...","mime_type":"image/png","data_base64":"..."}` (PNG/JPEG/WEBP/GIF, max 10 MB), stores safely under `.chege/uploads/`, and returns `{"attachment":{...}}`.
+- `GET /api/v1/files/media?project_slug=...&path=...` — serves a validated workspace image file for chat thumbnails.
 
 Approval body: `{"approvals":[{"id":"<ToolCall id>","action":"approve"\|"reject","arguments":{...}}],"model":"..."}`.
 

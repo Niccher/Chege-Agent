@@ -54,6 +54,7 @@ class Message(SQLModel, table=True):
     tool_call_id: Optional[str] = Field(default=None, index=True)  # AGT-02
     tool_name: Optional[str] = Field(default=None)
     metrics_json: Optional[str] = Field(default=None)
+    media_json: Optional[str] = Field(default=None)
     created_at: datetime = Field(default_factory=utc_now)
 
 

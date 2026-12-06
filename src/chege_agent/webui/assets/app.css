@@ -532,6 +532,66 @@ pre.doc-code.dark {
 .turn-steps .reasoning-step {
   margin: .45rem 0;
 }
+.pending-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin-bottom: .5rem;
+}
+.pending-att-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  padding: .25rem .45rem .25rem .25rem;
+  border: 1px solid var(--chege-border);
+  border-radius: .45rem;
+  background: var(--chege-surface-alt);
+  font-size: .78rem;
+  max-width: 220px;
+}
+.pending-att-thumb {
+  width: 34px;
+  height: 34px;
+  object-fit: cover;
+  border-radius: .3rem;
+  flex-shrink: 0;
+}
+.pending-att-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pending-att-remove {
+  border: 0;
+  background: transparent;
+  color: var(--chege-muted);
+  padding: 0 .15rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.pending-att-remove:hover { color: var(--chege-danger); }
+.message-media-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin-top: .5rem;
+}
+.message-media-link {
+  display: inline-block;
+  border: 1px solid var(--chege-border);
+  border-radius: .45rem;
+  overflow: hidden;
+  background: var(--chege-surface);
+  transition: transform .12s ease;
+}
+.message-media-link:hover { transform: scale(1.02); }
+.message-media-thumb {
+  display: block;
+  max-width: 180px;
+  max-height: 140px;
+  object-fit: cover;
+}
 .approval-card {
   border: 1px solid rgba(2, 132, 199, .38);
   border-left: 4px solid #0284c7;

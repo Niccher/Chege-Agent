@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Chat Image Upload / Clipboard Paste (`Ctrl+V`) & `inspect_image` Vision Tool:**
+  - Added `POST /api/v1/files/upload` (saves validated PNG/JPEG/WEBP/GIF images up to 10 MB under `.chege/uploads/`) and `GET /api/v1/files/media` for persistent chat thumbnail rendering, backed by `messages.media_json` (auto-migrated in `init_db()` and preserved on fork).
+  - Added Playground attach button (`#attach-image-btn`), `Ctrl+V` clipboard screenshot paste, pending attachment preview chips, and clickable chat thumbnails.
+  - Added native multimodal image forwarding for vision-capable models (`OllamaProvider`, `OpenAICompatProvider` / `LlamaCppProvider`) and a read-only `inspect_image` tool so text-only coding models (`qwen2.5-coder:7b`, `qwen3:8b`) can delegate workspace/attached images to an installed local vision model (`qwen2.5vl:3b` / `qwen2.5vl:7b`).
+- **Curated Ollama & GGUF Coding/Vision Model Catalog (`/models`):**
+  - Added a one-click **Recommended Ollama Coding & Vision Models** pull list (`qwen3:8b`, `qwen2.5-coder:7b`, `granite3.2:8b`, `qwen3:4b`, `llama3.1:8b`, `qwen2.5vl:3b`, `qwen2.5vl:7b`) and `Qwen3 8B` / `Qwen3 4B` GGUFs to `model_catalog.py`, plus an **Ollama vs. llama.cpp** comparison section on `/models`.
 - **Unique Chat URLs (`/app/c/<session_id>` and `/app/p/<project_slug>`):** Bookmarkable, refresh-safe chat deep links with `history.pushState`/`popstate` Back/Forward navigation, `localStorage` last-chat fallback, a copy-link button in the Playground header, and `project_slug`/`project_name` returned by `GET /api/v1/sessions/{session_id}`.
 - **Thinking-Loop Evasion (`ThinkingLoopGuard` + `Think` Toggle):**
   - Real-time `ThinkingLoopGuard` in `loop_guard.py` / `run_manager.py` detects repeated thoughts, hesitation spirals (`"Wait, ... Let me check ... So the next step ..."`), and runaway char/time budgets (12,000 chars / 120s) on streamed reasoning, interrupting the loop and retrying concisely with `ollama_think=False` (and `/no_think` for Qwen3 on `llama.cpp`).
@@ -19,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Chronological Reasoning Placement & Timer Display:** Per-step `REASONING` accordions now render inside the `AGENT` bubble in strict chronological order alongside tool calls, displaying `Thinking X.Xs…` while streaming, `Thought for X.Xs` when persisted with a duration, and `Thought` for older rows without a stored duration.
 
 ### Fixed
+- Fixed `_parse_text_tool_calls()` in `run_manager.py` to extract leading raw JSON tool calls even when local models (e.g. `qwen2.5-coder:7b` on Ollama) append explanatory prose after the JSON object.
+- Renamed the sidebar `Notifications` nav item to `Alerts` with `text-nowrap` so it stays on a single line.
 - Recorded accurate non-zero `thinking_ms` on all thinking-bearing assistant messages (advancing `thinking_ended` when content/tool calls begin or stream finishes) and preserved `thinking_ms` when forking a session (`POST /api/v1/sessions/{id}/fork`).
 - Eliminated double `loadSession` fetches and duplicate browser history entries when creating or forking threads.
 

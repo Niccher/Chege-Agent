@@ -13,6 +13,34 @@ from typing import Any
 
 GGUF_CATALOG: list[dict[str, Any]] = [
     {
+        "id": "qwen3-8b-q4km",
+        "name": "Qwen3 8B (Thinking + Tools)",
+        "repo": "Qwen/Qwen3-8B-GGUF",
+        "file": "Qwen3-8B-Q4_K_M.gguf",
+        "url": "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf",
+        "size_bytes": 5027784800,
+        "parameters": "8.2B",
+        "quantization": "Q4_K_M",
+        "license": "Apache-2.0",
+        "capabilities": ["tools", "code", "reasoning"],
+        "recommended": True,
+        "notes": "Strong coding, reasoning, and native tool calling for llama.cpp; supports Think On/Off.",
+    },
+    {
+        "id": "qwen3-4b-q4km",
+        "name": "Qwen3 4B (Fast Thinking + Tools)",
+        "repo": "Qwen/Qwen3-4B-GGUF",
+        "file": "Qwen3-4B-Q4_K_M.gguf",
+        "url": "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf",
+        "size_bytes": 2497281120,
+        "parameters": "4.0B",
+        "quantization": "Q4_K_M",
+        "license": "Apache-2.0",
+        "capabilities": ["tools", "code", "reasoning", "lightweight"],
+        "recommended": False,
+        "notes": "Fast CPU-friendly Qwen3 GGUF for llama.cpp; pair with Think: Off for quick edits.",
+    },
+    {
         "id": "qwen2.5-coder-7b-q4km",
         "name": "Qwen2.5-Coder 7B Instruct",
         "repo": "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF",
@@ -109,7 +137,67 @@ GGUF_CATALOG: list[dict[str, Any]] = [
         "capabilities": ["vision", "ocr"],
         "recommended": False,
         "requires_mmproj": True,
-        "notes": "Vision/OCR weights. The current chat client does not send images; install the matching mmproj file for image use.",
+        "notes": "Vision/OCR weights. Supports image attachments when llama-server is started with the matching mmproj file.",
+    },
+]
+
+# Curated Ollama tags for one-click pull on /models (separate store from llama.cpp GGUFs).
+OLLAMA_CATALOG: list[dict[str, Any]] = [
+    {
+        "tag": "qwen3:8b",
+        "name": "Qwen3 8B",
+        "size_label": "~5.2 GB",
+        "capabilities": ["tools", "code", "reasoning"],
+        "recommended": True,
+        "notes": "Best all-around local coding + tool-use model (~5 GB). Use Think: Off for fast edits, Auto for debugging.",
+    },
+    {
+        "tag": "qwen2.5-coder:7b",
+        "name": "Qwen2.5-Coder 7B",
+        "size_label": "~4.7 GB",
+        "capabilities": ["tools", "code"],
+        "recommended": True,
+        "notes": "Fast dedicated coding model without reasoning overhead; reliable tool use.",
+    },
+    {
+        "tag": "granite3.2:8b",
+        "name": "IBM Granite 3.2 8B",
+        "size_label": "~4.9 GB",
+        "capabilities": ["tools", "code"],
+        "recommended": False,
+        "notes": "Disciplined enterprise model that follows tool schemas cleanly without rambling.",
+    },
+    {
+        "tag": "qwen3:4b",
+        "name": "Qwen3 4B",
+        "size_label": "~2.6 GB",
+        "capabilities": ["tools", "code", "reasoning", "lightweight"],
+        "recommended": False,
+        "notes": "Lightweight CPU-friendly coding + tool model; set Think: Off for quick tasks.",
+    },
+    {
+        "tag": "llama3.1:8b",
+        "name": "Llama 3.1 8B",
+        "size_label": "~4.9 GB",
+        "capabilities": ["tools", "general"],
+        "recommended": False,
+        "notes": "Reliable general-purpose tool-calling baseline.",
+    },
+    {
+        "tag": "qwen2.5vl:3b",
+        "name": "Qwen2.5-VL 3B (Vision / OCR)",
+        "size_label": "~3.2 GB",
+        "capabilities": ["vision", "ocr", "lightweight"],
+        "recommended": False,
+        "notes": "Fast local vision model for reading pasted screenshots, code images, and inspect_image tool calls.",
+    },
+    {
+        "tag": "qwen2.5vl:7b",
+        "name": "Qwen2.5-VL 7B (Vision / OCR)",
+        "size_label": "~6.0 GB",
+        "capabilities": ["vision", "ocr"],
+        "recommended": False,
+        "notes": "Top open-source local vision model for detailed OCR, UI screenshots, and diagrams.",
     },
 ]
 
@@ -118,6 +206,7 @@ def catalog_payload() -> dict[str, Any]:
     """Return a defensive copy so API callers cannot mutate the module list."""
     return {
         "models": [dict(item) for item in GGUF_CATALOG],
+        "ollama_models": [dict(item) for item in OLLAMA_CATALOG],
         "source": "Hugging Face",
         "token_required": "Only for gated/private repositories. Tokens are used for one download and never saved.",
     }

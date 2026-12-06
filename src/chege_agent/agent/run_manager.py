@@ -89,6 +89,7 @@ class RunManager:
         policy_mode: str = "auto_edit",
         provider_name: str | None = None,
         think: bool | None = None,
+        attachments: list[dict] | None = None,
     ) -> None:
         """Launch background run task with optional provider override (MDL-01)."""
         cancel_evt = asyncio.Event()
@@ -107,6 +108,7 @@ class RunManager:
                 cancel_evt=cancel_evt,
                 provider_name=provider_name,
                 think=think,
+                attachments=attachments,
             )
         )
         self._active_tasks[run_id] = task
@@ -226,30 +228,44 @@ class RunManager:
         if calls:
             return calls
 
-        # Safe fallback for small local models that omit <tool_call> wrappers
-        # and output a single JSON tool call as their entire response.
+        # Safe fallback for local models (e.g. qwen2.5-coder:7b on Ollama) that
+        # omit <tool_call> wrappers and emit a JSON tool call at the start of
+        # their message (optionally followed by explanatory prose).
         stripped = (content or "").strip()
         if not stripped:
             return []
-        fenced = re.fullmatch(r"```(?:json)?\s*\n(.*?)\n?```", stripped, re.DOTALL | re.IGNORECASE)
+        fenced = re.match(r"```(?:json)?\s*\n(.*?)\n?```", stripped, re.DOTALL | re.IGNORECASE)
         candidate = fenced.group(1).strip() if fenced else stripped
-        if not (candidate.startswith("{") and candidate.endswith("}")):
+        if not candidate.startswith("{"):
             return []
-        try:
-            data = json.loads(candidate)
-        except Exception:
-            return []
-        if (
-            isinstance(data, dict)
-            and isinstance(data.get("name"), str)
-            and isinstance(data.get("arguments"), dict)
-            and self.registry.get(data["name"]) is not None
-        ):
-            return [{
-                "id": "tc_1",
-                "function": {"name": data["name"], "arguments": data["arguments"]},
-            }]
-        return []
+
+        decoder = json.JSONDecoder()
+        pos = 0
+        fallback_calls = []
+        while pos < len(candidate):
+            while pos < len(candidate) and candidate[pos].isspace():
+                pos += 1
+            if pos >= len(candidate) or candidate[pos] != "{":
+                break
+            try:
+                data, end_pos = decoder.raw_decode(candidate, pos)
+            except Exception:
+                break
+            if (
+                isinstance(data, dict)
+                and set(data.keys()) <= {"name", "arguments", "id"}
+                and isinstance(data.get("name"), str)
+                and isinstance(data.get("arguments"), dict)
+                and self.registry.get(data["name"]) is not None
+            ):
+                fallback_calls.append({
+                    "id": str(data.get("id") or f"tc_{len(fallback_calls) + 1}"),
+                    "function": {"name": data["name"], "arguments": data["arguments"]},
+                })
+                pos = end_pos
+            else:
+                break
+        return fallback_calls
 
     async def _execute_loop(
         self,
@@ -262,6 +278,7 @@ class RunManager:
         cancel_evt: asyncio.Event,
         provider_name: str | None = None,
         think: bool | None = None,
+        attachments: list[dict] | None = None,
     ) -> None:
         from chege_agent.providers.factory import get_provider
         # Reuse the provider chosen at run start (important for approval
@@ -296,9 +313,23 @@ class RunManager:
                     db.add(run)
                     db.commit()
 
-                # Record user prompt if supplied
-                if user_prompt:
-                    user_msg = Message(session_id=session_id, role="user", content=user_prompt)
+                # Record user prompt (and optional image attachments) if supplied
+                if user_prompt or attachments:
+                    clean_attachments = [
+                        {
+                            "path": str(a.get("path", "")),
+                            "name": str(a.get("name", "")),
+                            "mime_type": str(a.get("mime_type", "image/png")),
+                        }
+                        for a in (attachments or [])
+                        if isinstance(a, dict) and a.get("path")
+                    ]
+                    user_msg = Message(
+                        session_id=session_id,
+                        role="user",
+                        content=user_prompt or "",
+                        media_json=json.dumps(clean_attachments) if clean_attachments else None,
+                    )
                     db.add(user_msg)
                     db.commit()
 
