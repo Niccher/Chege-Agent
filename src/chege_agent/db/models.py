@@ -35,6 +35,8 @@ class Session(SQLModel, table=True):
     title: str = Field(default="New Session")
     status: str = Field(default="active")  # active, archived
     todo_list_json: str = Field(default="[]")
+    summary_text: str = Field(default="")
+    summary_up_to_message_id: Optional[str] = Field(default=None)
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
 

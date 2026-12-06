@@ -245,6 +245,42 @@ class RunManager:
                         max_budget=settings.default_context_window,
                     )
                     system_prompt = ctx_builder.build_system_prompt()
+
+                    # Auto-compaction: when unsummarized history exceeds ~75% of
+                    # available history budget, summarize the oldest ~50% of turns.
+                    from chege_agent.agent.compaction import (
+                        compact_session_history,
+                        find_compaction_split,
+                        slice_unsummarized,
+                    )
+                    from chege_agent.agent.context import estimate_tokens
+
+                    unsummarized = slice_unsummarized(history, session_rec.summary_up_to_message_id)
+                    avail_history_budget = max(
+                        512,
+                        settings.default_context_window - reserve - tool_tokens - estimate_tokens(system_prompt),
+                    )
+                    unsummarized_tokens = sum(estimate_tokens(m.content or "") for m in unsummarized)
+                    if unsummarized_tokens > int(avail_history_budget * 0.75):
+                        split_idx = find_compaction_split(unsummarized)
+                        if split_idx > 0:
+                            await self.event_mgr.emit(
+                                db, run_id, "run.phase",
+                                {"phase": "compacting", "label": "Compacting conversation history", "step": step + 1, "max_steps": max_steps},
+                            )
+                            to_compact = unsummarized[:split_idx]
+                            new_summary = await compact_session_history(
+                                provider=active_provider,
+                                model_name=model_name,
+                                to_compact=to_compact,
+                                prior_summary=session_rec.summary_text or "",
+                            )
+                            session_rec.summary_text = new_summary
+                            session_rec.summary_up_to_message_id = to_compact[-1].id
+                            db.add(session_rec)
+                            db.commit()
+                            db.refresh(session_rec)
+
                     assembled = ctx_builder.assemble_messages(
                         history, system_prompt, reserve_for_completion=reserve, tool_tokens=tool_tokens
                     )

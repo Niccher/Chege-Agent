@@ -1,7 +1,9 @@
 import json
 from pathlib import Path
+from chege_agent.agent.compaction import slice_unsummarized
 from chege_agent.db.models import Message, Project, Session as DBSession
 from chege_agent.providers.base import InternalMessage
+from chege_agent.tools.skill_tools import discover_skills
 
 
 def estimate_tokens(text: str) -> int:
@@ -71,6 +73,15 @@ class ContextBuilder:
                 rules,
             ])
 
+        skills = discover_skills(self.workspace_root)
+        if skills:
+            lines.extend([
+                "",
+                "## Available Skills (call `read_skill` on demand before following one)",
+            ])
+            for skill in skills.values():
+                lines.append(f"- **{skill.name}**: {skill.description}")
+
         lines.extend([
             "",
             "## Operational Guidelines",
@@ -103,13 +114,21 @@ class ContextBuilder:
         """
         budget_limit = self.max_budget - reserve_for_completion - tool_tokens
         system_tokens = estimate_tokens(system_prompt)
-        remaining_budget = max(512, budget_limit - system_tokens)
+        summary_msg: InternalMessage | None = None
+        summary_tokens = 0
+        if getattr(self.session, "summary_text", ""):
+            summary_content = "## Earlier Session Summary (Compacted)\n" + self.session.summary_text.strip()
+            summary_msg = InternalMessage(role="system", content=summary_content)
+            summary_tokens = estimate_tokens(summary_content)
 
-        # Reverse iterate through history to include the most recent messages first
+        remaining_budget = max(512, budget_limit - system_tokens - summary_tokens)
+        active_history = slice_unsummarized(history, getattr(self.session, "summary_up_to_message_id", None))
+
+        # Reverse iterate through unsummarized history to include the most recent messages first
         selected: list[InternalMessage] = []
         accumulated_tokens = 0
 
-        for idx, msg in enumerate(reversed(history)):
+        for idx, msg in enumerate(reversed(active_history)):
             content = msg.content or ""
             # If this is an older tool result (> 4 messages in the past), stub it to save context
             if idx > 4 and msg.role == "tool" and len(content) > 300:
@@ -145,5 +164,8 @@ class ContextBuilder:
         # preceding `assistant(tool_calls)` message was truncated by the budget.
         while selected and selected[0].role == "tool":
             selected.pop(0)
-        # Ensure system prompt is first
-        return [InternalMessage(role="system", content=system_prompt)] + selected
+        # Ensure system prompt (and optional compacted summary) come first
+        prefix = [InternalMessage(role="system", content=system_prompt)]
+        if summary_msg is not None:
+            prefix.append(summary_msg)
+        return prefix + selected

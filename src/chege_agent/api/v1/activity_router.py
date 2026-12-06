@@ -57,6 +57,12 @@ def summarize_tool_call(tool: str, args: dict) -> str:
     if name == "grep":
         pattern = _short(args.get("pattern"), 80)
         return f"Searched {args.get('path') or '.'} for “{pattern}”"
+    if name == "file_outline":
+        return f"Outlined symbols in {path or '(unknown)'}"
+    if name == "find_symbol":
+        return f"Found symbol definitions for “{_short(args.get('name'), 80)}”"
+    if name == "read_skill":
+        return f"Loaded skill “{_short(args.get('name'), 80)}”"
     if name == "git_diff":
         return f"Viewed git diff{' for ' + path if path else ''}"
     if name == "git_status":

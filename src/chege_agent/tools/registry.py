@@ -1,5 +1,6 @@
 from typing import Dict, List, Optional
 from chege_agent.tools.base import BaseTool, RiskLevel
+from chege_agent.tools.code_tools import FileOutlineTool, FindSymbolTool
 from chege_agent.tools.file_tools import (
     DeleteFileTool,
     EditFileTool,
@@ -23,6 +24,7 @@ from chege_agent.tools.git_tools import (
 from chege_agent.tools.interactive_tools import AskUserTool, TodoWriteTool
 from chege_agent.tools.memory_tools import MemoryUpdateTool
 from chege_agent.tools.search_tools import GrepTool
+from chege_agent.tools.skill_tools import ReadSkillTool
 from chege_agent.tools.web_tools import WebFetchTool, WebSearchTool
 
 
@@ -73,6 +75,9 @@ class ToolRegistry:
             ProcessKillTool(),
             ProcessListTool(),
             GrepTool(),
+            FileOutlineTool(),
+            FindSymbolTool(),
+            ReadSkillTool(),
             GitDiffTool(),
             GitStatusTool(),
             GitCommitTool(),
