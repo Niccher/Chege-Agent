@@ -49,6 +49,7 @@ class Message(SQLModel, table=True):
     role: str = Field(index=True)  # system, user, assistant, tool
     content: str = Field(default="")
     thinking: Optional[str] = Field(default=None)
+    thinking_ms: Optional[int] = Field(default=None)
     tool_calls_json: Optional[str] = Field(default=None)
     tool_call_id: Optional[str] = Field(default=None, index=True)  # AGT-02
     tool_name: Optional[str] = Field(default=None)

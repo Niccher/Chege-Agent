@@ -9,6 +9,7 @@ services:
       - CONTAINERS=1
       - EXEC=1
       - IMAGES=1
+      - BUILD=1
       - INFO=1
       - NETWORKS=0
       - VOLUMES=0

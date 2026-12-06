@@ -39,6 +39,9 @@ class ModelOptions(BaseModel):
     top_p: float = 0.9
     num_ctx: int = 16384
     keep_alive: str = "15m"
+    repeat_penalty: float | None = None
+    top_k: int | None = None
+    ollama_think: bool | None = None
 
 
 class Provider(Protocol):

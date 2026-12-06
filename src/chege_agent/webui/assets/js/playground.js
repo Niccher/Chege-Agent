@@ -7,6 +7,7 @@
     messages: [], todos: [], settings: null, activity: [],
     reasoning: '', reasoningStarted: false, reasoningFinished: false,
     reasoningSeq: 0, reasoningStartedAt: null, reasoningTimer: null,
+    currentStep: 0, reasoningStepText: '', reasoningStepCount: 0,
     treeNodes: [], collapsedDirs: new Set(), activeFile: null,
     inlineContent: '', inspectorFile: null, inspectorContent: '', inspectorWrap: false,
     lastFailure: null, lastPrompt: ''
@@ -66,6 +67,9 @@
     state.reasoningStarted = false;
     state.reasoningFinished = false;
     state.reasoningStartedAt = null;
+    state.currentStep = 0;
+    state.reasoningStepText = '';
+    state.reasoningStepCount = 0;
     updateReasoningView();
   }
 
@@ -81,17 +85,18 @@
     return 'reasoning-' + state.reasoningSeq;
   }
 
-  function reasoningAccordionMarkup(id, durationMs, expanded, metaLine) {
+  function reasoningAccordionMarkup(id, durationMs, expanded, metaLine, titleLabel) {
     const duration = durationMs ? `thinking ${formatDuration(durationMs)}` : 'thinking';
     const collapsedClass = expanded ? 'accordion-button' : 'accordion-button collapsed';
     const showClass = expanded ? ' show' : '';
+    const title = titleLabel || 'Reasoning';
     return `<div class="accordion reasoning-accordion" id="reasoning-acc-${id}">
       <div class="accordion-item">
         <h2 class="accordion-header" id="reasoning-heading-${id}">
           <button class="${collapsedClass}" type="button" data-bs-toggle="collapse"
                   data-bs-target="#reasoning-collapse-${id}" aria-expanded="${expanded ? 'true' : 'false'}"
                   aria-controls="reasoning-collapse-${id}">
-            <i class="fas fa-brain me-2"></i><span class="reasoning-title">Reasoning</span>
+            <i class="fas fa-brain me-2"></i><span class="reasoning-title">${esc(title)}</span>
             <span class="reasoning-duration">${esc(duration)}</span>
           </button>
         </h2>
@@ -119,41 +124,51 @@
   function reasoningBubble() {
     let el = $('reasoning-live');
     if (!el) {
+      state.reasoningStepCount += 1;
+      const stepNum = state.currentStep || state.reasoningStepCount;
+      const titleLabel = state.reasoningStepCount > 1 ? `Reasoning · Step ${stepNum}` : 'Reasoning';
       el = document.createElement('div');
       el.className = 'chat-bubble reasoning-bubble';
       el.id = 'reasoning-live';
       const id = reasoningAccordionId();
       const started = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      el.innerHTML = reasoningAccordionMarkup(id, 0, true, started);
-      wireReasoningCopy(el, () => state.reasoning);
+      el.innerHTML = reasoningAccordionMarkup(id, 0, true, started, titleLabel);
+      wireReasoningCopy(el, () => (el.dataset.finalText !== undefined ? el.dataset.finalText : state.reasoningStepText));
       $('chat-scroll').appendChild(el);
     }
     return el;
   }
 
   function finishReasoning() {
-    if (!state.reasoningStartedAt) {
-      state.reasoningFinished = true;
-      return;
-    }
-    const elapsed = Date.now() - state.reasoningStartedAt;
-    stopReasoningTimer();
     const bubble = $('reasoning-live');
     if (bubble) {
-      const duration = bubble.querySelector('.reasoning-duration');
-      if (duration) duration.textContent = `thinking ${formatDuration(elapsed)}`;
+      bubble.dataset.finalText = state.reasoningStepText;
+      if (state.reasoningStartedAt) {
+        const elapsed = Date.now() - state.reasoningStartedAt;
+        const duration = bubble.querySelector('.reasoning-duration');
+        if (duration) duration.textContent = `thinking ${formatDuration(elapsed)}`;
+      }
       const collapseEl = bubble.querySelector('.accordion-collapse');
       if (collapseEl && window.bootstrap) {
         bootstrap.Collapse.getOrCreateInstance(collapseEl, { toggle: false }).hide();
       }
+      bubble.removeAttribute('id');
     }
+    stopReasoningTimer();
     state.reasoningStartedAt = null;
+    state.reasoningStepText = '';
     state.reasoningFinished = true;
   }
 
   function appendReasoning(text) {
     if (!text) return;
+    const isFreshStep = !$('reasoning-live');
+    if (isFreshStep && state.reasoning) {
+      const nextStep = state.currentStep || (state.reasoningStepCount + 1);
+      state.reasoning += `\n\n--- Step ${nextStep} ---\n\n`;
+    }
     state.reasoning += text;
+    state.reasoningStepText += text;
     if (!state.reasoningStartedAt) {
       state.reasoningStartedAt = Date.now();
       state.reasoningTimer = setInterval(updateLiveReasoningDuration, 1000);
@@ -285,14 +300,19 @@
   function pushMessage(role, content, thinking, meta) {
     const scroll = $('chat-scroll');
     const roleLabel = role === 'user' ? 'You' : role === 'tool' ? 'Tool' : 'Agent';
+    const metrics = parseMetrics(meta);
+    const failureData = metrics && metrics.failure ? metrics.failure : null;
     if (thinking) {
       const reasoning = document.createElement('div');
       reasoning.className = 'chat-bubble reasoning-bubble';
-      const metrics = parseMetrics(meta);
+      const thinkingDuration = (meta && meta.thinking_ms)
+        || (metrics && metrics.thinking_ms)
+        || (failureData && failureData.reasoning_ms)
+        || 0;
       const id = reasoningAccordionId();
       reasoning.innerHTML = reasoningAccordionMarkup(
         id,
-        metrics && metrics.thinking_ms ? metrics.thinking_ms : 0,
+        thinkingDuration,
         false,
         messageTimeLine(meta),
       );
@@ -302,20 +322,33 @@
       state.reasoning = thinking;
       updateReasoningView();
     }
-    const bubble = document.createElement('div');
-    bubble.className = 'chat-bubble ' + (role === 'user' ? 'user' : '');
-    const metaLine = messageMetaLine(meta);
-    bubble.innerHTML = `<div class="message-head"><span class="role">${esc(roleLabel)}</span></div>
-      <div class="message-body">${Chege.markdown(content || '')}</div>`;
-    const footer = document.createElement('div');
-    footer.className = 'message-footer';
-    const metaEl = document.createElement('span');
-    metaEl.className = 'message-meta';
-    metaEl.textContent = metaLine;
-    footer.appendChild(metaEl);
-    addMessageActions(footer, role, content);
-    bubble.appendChild(footer);
-    scroll.appendChild(bubble);
+    if (role === 'tool') {
+      const card = buildSavedToolCard((meta && meta.tool_name) || 'tool', content || '', messageTimeLine(meta));
+      scroll.appendChild(card);
+      scroll.scrollTop = scroll.scrollHeight;
+      return card;
+    }
+    let bubble = null;
+    const hasText = Boolean((content || '').trim());
+    if (role !== 'assistant' || hasText || (!thinking && !failureData)) {
+      bubble = document.createElement('div');
+      bubble.className = 'chat-bubble ' + (role === 'user' ? 'user' : '');
+      const metaLine = messageMetaLine(meta);
+      bubble.innerHTML = `<div class="message-head"><span class="role">${esc(roleLabel)}</span></div>
+        <div class="message-body">${Chege.markdown(content || '')}</div>`;
+      const footer = document.createElement('div');
+      footer.className = 'message-footer';
+      const metaEl = document.createElement('span');
+      metaEl.className = 'message-meta';
+      metaEl.textContent = metaLine;
+      footer.appendChild(metaEl);
+      addMessageActions(footer, role, content);
+      bubble.appendChild(footer);
+      scroll.appendChild(bubble);
+    }
+    if (failureData) {
+      renderFailureCard(failureData, { appendOnly: true });
+    }
     scroll.scrollTop = scroll.scrollHeight;
     return bubble;
   }
@@ -346,20 +379,107 @@
     return el;
   }
 
+  function formatToolSummary(name, args) {
+    const a = args && typeof args === 'object' ? args : {};
+    if (name === 'run_command' && a.command) return `$ ${a.command}`;
+    if (name === 'install_package') {
+      const pkgs = Array.isArray(a.packages) ? a.packages.join(', ') : '';
+      return `${a.manager || 'apt'}: ${pkgs}`;
+    }
+    if (a.path) return String(a.path);
+    if (a.filepath) return String(a.filepath);
+    if (a.pattern) return String(a.pattern);
+    if (a.symbol) return String(a.symbol);
+    if (a.query) return String(a.query);
+    if (a.url) return String(a.url);
+    const keys = Object.keys(a);
+    return keys.length ? JSON.stringify(a).slice(0, 120) : '';
+  }
+
+  function toolIconFor(name) {
+    if (name === 'run_command' || name === 'process_start') return 'fa-terminal';
+    if (name === 'install_package') return 'fa-box-open';
+    if (name === 'write_file' || name === 'edit_file') return 'fa-file-pen';
+    if (name === 'read_file' || name === 'file_outline') return 'fa-file-code';
+    if (name === 'delete_file') return 'fa-trash';
+    if (name === 'grep' || name === 'find_symbol' || name === 'list_files') return 'fa-magnifying-glass';
+    if (name === 'spawn_subagent') return 'fa-robot';
+    if (name && name.startsWith('git_')) return 'fa-code-branch';
+    return 'fa-wrench';
+  }
+
+  function detectToolExit(resultText, isErrorFlag) {
+    const m = /^Exit code:\s*(-?\d+)/m.exec(resultText || '');
+    if (m) {
+      const code = Number(m[1]);
+      return { failed: code !== 0, label: code === 0 ? 'Done' : `Exit ${code}` };
+    }
+    if (isErrorFlag) return { failed: true, label: 'Error' };
+    return { failed: false, label: 'Done' };
+  }
+
+  function buildSavedToolCard(name, resultText, timeLabel) {
+    const status = detectToolExit(resultText, false);
+    const card = document.createElement('div');
+    card.className = `tool-card saved-tool-card ${status.failed ? 'is-error' : 'is-ok'}`;
+    const badgeCls = status.failed ? 'bg-danger-subtle text-danger-emphasis' : 'bg-success-subtle text-success-emphasis';
+    const badgeIcon = status.failed ? 'fa-circle-xmark' : 'fa-circle-check';
+    card.innerHTML = `<div class="tool-card-header">
+        <div class="d-flex align-items-center gap-2 min-w-0">
+          <span class="tool-name"><i class="fas ${toolIconFor(name)} me-1"></i>${esc(name)}</span>
+          ${timeLabel ? `<span class="small text-muted">${esc(timeLabel)}</span>` : ''}
+        </div>
+        <div class="d-flex align-items-center gap-1 flex-shrink-0">
+          <span class="badge ${badgeCls} tool-status-badge"><i class="fas ${badgeIcon} me-1"></i>${esc(status.label)}</span>
+          <button type="button" class="btn btn-xs btn-outline-secondary tool-copy-btn" title="Copy output"><i class="far fa-copy"></i></button>
+        </div>
+      </div>
+      <details class="tool-output-details"${status.failed ? ' open' : ''}>
+        <summary class="small text-muted">Output</summary>
+        <pre class="tool-result"></pre>
+      </details>`;
+    card.querySelector('.tool-result').textContent = resultText || '(no output)';
+    card.querySelector('.tool-copy-btn')?.addEventListener('click', () => copyText(resultText || ''));
+    return card;
+  }
+
   function addToolCard(name, args) {
     const id = 'tool-card-' + (++state.toolSeq);
     const card = document.createElement('div');
-    card.className = 'tool-card';
+    card.className = 'tool-card is-running';
     card.id = id;
     card.dataset.tool = name;
-    card.innerHTML = `<div><span class="tool-name"><i class="fas fa-wrench"></i> ${esc(name)}</span>
-      <span class="text-muted ml-2 small">${esc(JSON.stringify(args || {}).slice(0, 120))}</span></div>
-      <div class="tool-result">Running…</div>`;
+    card.dataset.startedAt = String(Date.now());
+    const summary = formatToolSummary(name, args);
+    const argsPretty = JSON.stringify(args || {}, null, 2);
+    card.innerHTML = `<div class="tool-card-header">
+        <div class="d-flex align-items-center gap-2 min-w-0">
+          <span class="tool-name"><i class="fas ${toolIconFor(name)} me-1"></i>${esc(name)}</span>
+          ${summary ? `<code class="tool-summary text-truncate" title="${esc(summary)}">${esc(summary)}</code>` : ''}
+        </div>
+        <div class="d-flex align-items-center gap-1 flex-shrink-0">
+          <span class="tool-duration small text-muted"></span>
+          <span class="badge bg-primary-subtle text-primary-emphasis tool-status-badge"><i class="fas fa-spinner fa-spin me-1"></i>Running…</span>
+          <button type="button" class="btn btn-xs btn-outline-secondary tool-copy-btn" title="Copy output"><i class="far fa-copy"></i></button>
+        </div>
+      </div>
+      <details class="tool-args-details">
+        <summary class="small text-muted">Arguments</summary>
+        <pre class="tool-args-pre">${esc(argsPretty)}</pre>
+      </details>
+      <div class="tool-result-wrap">
+        <pre class="tool-result">Running…</pre>
+      </div>`;
+    card.querySelector('.tool-copy-btn')?.addEventListener('click', () => {
+      copyText(card.querySelector('.tool-result')?.textContent || '');
+    });
+    const chatScroll = $('chat-scroll');
+    const stick = isNearBottom(chatScroll, 64);
     const bubble = liveBubble();
     const footer = bubble.querySelector('.message-footer');
     if (footer) bubble.insertBefore(card, footer);
     else bubble.appendChild(card);
-    bubble.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    if (stick && chatScroll) chatScroll.scrollTop = chatScroll.scrollHeight;
     return card;
   }
 
@@ -1056,11 +1176,13 @@
     }
   }
 
-  function renderFailureCard(d) {
+  function renderFailureCard(d, opts = {}) {
     if (!d) return;
     const scroll = $('chat-scroll');
     if (!scroll) return;
-    scroll.querySelectorAll('.failure-card').forEach((n) => n.remove());
+    if (!opts.appendOnly) {
+      scroll.querySelectorAll('.failure-card').forEach((n) => n.remove());
+    }
 
     const kind = d.failure_kind || 'provider_error';
     const isTimeout = kind === 'provider_timeout' || kind === 'run_timeout';
@@ -1119,6 +1241,7 @@
     if (d.step && d.max_steps) metaBits.push(`Step ${d.step} of ${d.max_steps}`);
     if (d.last_phase) metaBits.push(d.last_phase);
 
+    const failRunId = d.run_id || d.runId || null;
     const card = document.createElement('div');
     card.className = 'chat-bubble failure-card';
     card.innerHTML = `<div class="failure-card-header">
@@ -1129,12 +1252,12 @@
       ${timeoutBarHtml}
       ${breakdownHtml}
       <div class="failure-card-actions">
-        ${d.runId ? '<button type="button" class="btn btn-xs btn-success failure-resume-btn"><i class="fas fa-play me-1"></i>Resume</button>' : ''}
+        ${failRunId ? '<button type="button" class="btn btn-xs btn-success failure-resume-btn"><i class="fas fa-play me-1"></i>Resume</button>' : ''}
         ${state.lastPrompt ? '<button type="button" class="btn btn-xs btn-primary failure-retry-btn"><i class="fas fa-rotate-right me-1"></i>Retry</button>' : ''}
         <a href="/settings" class="btn btn-xs btn-outline-secondary"><i class="fas fa-sliders me-1"></i>Adjust timeout in Settings</a>
       </div>`;
 
-    card.querySelector('.failure-resume-btn')?.addEventListener('click', () => resumeRun(d.runId));
+    card.querySelector('.failure-resume-btn')?.addEventListener('click', () => resumeRun(failRunId));
     card.querySelector('.failure-retry-btn')?.addEventListener('click', () => {
       if (!state.lastPrompt) return;
       $('prompt-input').value = state.lastPrompt;
@@ -1153,6 +1276,7 @@
     const handlers = {
       'run.started': (d) => { setStatus('Running', 'warn'); addActivity('run.started', d.model || ''); },
       'run.phase': (d) => {
+        if (d.step) state.currentStep = d.step;
         const label = d.label || d.phase || 'Working…';
         setPhase(label, true);
         addActivity('run.phase', label, d.step ? `Step ${d.step} of ${d.max_steps}` : null);
@@ -1177,7 +1301,23 @@
       'tool.completed': (d) => {
         const cards = document.querySelectorAll('.tool-card[data-tool="' + CSS.escape(d.tool || '') + '"]');
         const card = cards[cards.length - 1];
-        if (card) card.querySelector('.tool-result').textContent = d.result || '(no output)';
+        if (card) {
+          const resultText = d.result || '(no output)';
+          card.querySelector('.tool-result').textContent = resultText;
+          const status = detectToolExit(resultText, !!d.is_error);
+          card.classList.remove('is-running');
+          card.classList.add(status.failed ? 'is-error' : 'is-ok');
+          const badge = card.querySelector('.tool-status-badge');
+          if (badge) {
+            badge.className = `badge tool-status-badge ${status.failed ? 'bg-danger-subtle text-danger-emphasis' : 'bg-success-subtle text-success-emphasis'}`;
+            badge.innerHTML = `<i class="fas ${status.failed ? 'fa-circle-xmark' : 'fa-circle-check'} me-1"></i>${esc(status.label)}`;
+          }
+          const durEl = card.querySelector('.tool-duration');
+          if (durEl) {
+            const ms = d.duration_ms != null ? Number(d.duration_ms) : (Date.now() - Number(card.dataset.startedAt || Date.now()));
+            if (ms > 0) durEl.textContent = formatDuration(ms);
+          }
+        }
         addActivity('tool.completed', d.tool || '', d.result);
       },
       'tool.approval_required': (d) => { renderApprovals(d.pending); addActivity('tool.approval_required', (d.pending || []).map((p) => p.tool_name || p.tool).join(', ')); },
@@ -1313,9 +1453,6 @@
       state.messages.forEach((m) => pushMessage(m.role, m.content, m.thinking, m));
       if (!state.messages.length) {
         scroll.innerHTML = '<div class="empty-state"><i class="fas fa-comments fa-3x mb-3"></i><p>Send a prompt to start the agent.</p></div>';
-      }
-      if (state.lastFailure && state.lastFailure.sessionId === id) {
-        renderFailureCard(state.lastFailure);
       }
       renderResumeBanner(data.latest_run || null);
       renderTodos(data.todos || []);

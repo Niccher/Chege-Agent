@@ -1,4 +1,6 @@
 import asyncio
+import io
+import re
 import shlex
 from pathlib import Path
 from typing import Any, AsyncIterator
@@ -78,13 +80,30 @@ class DockerSandbox(BaseSandbox):
         relative = resolve_in(self.workspace_root, cwd).relative_to(self.workspace_root).as_posix()
         return "/workspace" if relative == "." else f"/workspace/{relative}"
 
+    def _project_image_tag(self) -> str:
+        safe_slug = re.sub(r"[^a-z0-9_.-]+", "-", self.project_slug.lower()).strip("-") or "default"
+        return f"{self.container_prefix}-img-{safe_slug}:latest"
+
+    def _effective_image(self, client) -> str:
+        from docker.errors import ImageNotFound
+
+        project_tag = self._project_image_tag()
+        try:
+            client.images.get(project_tag)
+            return project_tag
+        except ImageNotFound:
+            return self.image
+        except Exception:
+            return self.image
+
     def _find_or_create_container(self, client):
         from docker.errors import NotFound
 
         try:
             container = client.containers.get(self.container_name)
         except NotFound:
-            logger.info(f"Creating sandbox container {self.container_name} from {self.image}.")
+            target_image = self._effective_image(client)
+            logger.info(f"Creating sandbox container {self.container_name} from {target_image}.")
             # Security Rationale & Hardening Policy:
             # 1. network_mode="none": Enforces absolute network isolation. Agent tools cannot exfiltrate data,
             #    pivot to local network services, or initiate outbound reverse shells.
@@ -97,7 +116,7 @@ class DockerSandbox(BaseSandbox):
             # 5. mem_limit, nano_cpus, pids_limit: Thwarts fork-bombs and runaway resource exhaustion on the host.
             try:
                 container = client.containers.create(
-                    image=self.image,
+                    image=target_image,
                     name=self.container_name,
                     command="sleep infinity",
                     working_dir="/workspace",
@@ -115,7 +134,7 @@ class DockerSandbox(BaseSandbox):
                 )
             except Exception as exc:
                 raise DockerSandboxError(
-                    f"Could not create sandbox container from '{self.image}'. "
+                    f"Could not create sandbox container from '{target_image}'. "
                     f"Build it with: docker build -f docker/sandbox.Dockerfile -t {self.image} docker. "
                     f"Original error: {exc}"
                 ) from exc
@@ -286,3 +305,85 @@ class DockerSandbox(BaseSandbox):
                 )
             )
         return result
+
+    async def install_packages(
+        self,
+        manager: str,
+        packages: list[str],
+        timeout: int = 300,
+    ) -> tuple[int, str, str]:
+        """Install packages into a per-project derived Docker image and recreate the hardened container.
+
+        Preserves network_mode="none", read_only=True, user=10001, and cap_drop=["ALL"]
+        on the live project sandbox container by running installation only in an ephemeral
+        Docker build layer.
+        """
+        if manager not in ("apt", "pip", "npm"):
+            return (1, "", f"Unsupported package manager '{manager}'. Allowed: apt, pip, npm.")
+        if not packages:
+            return (1, "", "No packages specified.")
+
+        quoted = " ".join(shlex.quote(p) for p in packages)
+        if manager == "apt":
+            run_line = (
+                f"RUN apt-get update && "
+                f"DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends {quoted} && "
+                f"rm -rf /var/lib/apt/lists/*"
+            )
+        elif manager == "pip":
+            run_line = f"RUN pip install --no-cache-dir {quoted}"
+        else:
+            run_line = f"RUN npm install -g {quoted}"
+
+        def _build_and_recreate() -> tuple[int, str, str]:
+            from docker.errors import BuildError, NotFound
+
+            client = self._get_client()
+            base_image = self._effective_image(client)
+            target_tag = self._project_image_tag()
+            dockerfile = f"FROM {base_image}\nUSER root\n{run_line}\nUSER 10001:10001\n"
+            logger.info(
+                f"Installing {manager} packages {packages} into {target_tag} (base={base_image})"
+            )
+            try:
+                _image, logs = client.images.build(
+                    fileobj=io.BytesIO(dockerfile.encode("utf-8")),
+                    tag=target_tag,
+                    rm=True,
+                    forcerm=True,
+                    timeout=timeout,
+                )
+            except BuildError as exc:
+                err_lines = []
+                for chunk in getattr(exc, "build_log", []) or []:
+                    if isinstance(chunk, dict):
+                        msg = chunk.get("stream") or chunk.get("error") or ""
+                        if msg:
+                            err_lines.append(msg.rstrip())
+                return (1, "", "\n".join(err_lines[-40:]) or str(exc))
+            except Exception as exc:
+                return (1, "", f"Package install build failed: {exc}")
+
+            out_lines = []
+            for chunk in logs or []:
+                if isinstance(chunk, dict):
+                    msg = chunk.get("stream") or ""
+                    if msg.strip():
+                        out_lines.append(msg.rstrip())
+
+            # Recreate the project container from the updated image with all hardening flags intact.
+            try:
+                old = client.containers.get(self.container_name)
+                old.remove(force=True)
+            except NotFound:
+                pass
+            except Exception as exc:
+                logger.warning(f"Failed removing old sandbox container {self.container_name}: {exc}")
+
+            self._processes.clear()
+            self._find_or_create_container(client)
+            summary = f"Installed ({manager}): {', '.join(packages)} into {target_tag} and restarted hardened sandbox."
+            tail = "\n".join(out_lines[-20:])
+            return (0, f"{summary}\n{tail}".strip(), "")
+
+        return await asyncio.to_thread(_build_and_recreate)

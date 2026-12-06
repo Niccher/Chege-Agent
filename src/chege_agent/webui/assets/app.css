@@ -421,15 +421,45 @@ pre.doc-code.dark {
 @keyframes chege-pulse { from { opacity: .25; } to { opacity: 1; } }
 
 .tool-card {
-  border: 1px solid var(--chege-warning); border-left: 3px solid var(--chege-warning);
-  border-radius: .5rem; padding: .6rem .8rem; margin: .5rem 0; font-size: .85rem;
-  background: var(--chege-warning-soft); color: var(--chege-ink); box-shadow: none;
+  border: 1px solid rgba(99, 102, 241, .28);
+  border-left: 4px solid #6366f1;
+  border-radius: .55rem;
+  padding: .65rem .8rem;
+  margin: .55rem 0;
+  font-size: .84rem;
+  background: var(--chege-surface-alt);
+  color: var(--chege-ink);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, .05);
 }
-.tool-card .tool-name { font-weight: 800; color: var(--chege-warning); }
+.tool-card.is-ok { border-left-color: #16a34a; }
+.tool-card.is-error { border-left-color: #dc2626; border-color: rgba(220, 38, 38, .35); }
+.tool-card-header {
+  display: flex; align-items: center; justify-content: space-between; gap: .5rem;
+}
+.tool-card .tool-name {
+  font-weight: 700; color: var(--chege-accent-strong); white-space: nowrap;
+}
+.tool-summary {
+  font-size: .78rem; color: var(--chege-ink); background: var(--chege-surface);
+  border: 1px solid var(--chege-border); padding: .1rem .4rem; border-radius: .3rem;
+  max-width: 100%; display: inline-block;
+}
+.tool-args-details, .tool-output-details { margin-top: .35rem; }
+.tool-args-details summary, .tool-output-details summary { cursor: pointer; user-select: none; }
+.tool-args-pre {
+  margin: .3rem 0 0; padding: .45rem .6rem; border-radius: .35rem;
+  background: var(--chege-surface); border: 1px solid var(--chege-border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .76rem; max-height: 140px; overflow: auto;
+}
 .tool-card .tool-result {
-  white-space: pre-wrap; max-height: 160px; overflow: auto; margin-top: .4rem;
-  font-family: ui-monospace, monospace; font-size: .8rem; color: var(--chege-ink);
+  white-space: pre-wrap; max-height: 220px; overflow: auto;
+  margin: .4rem 0 0; padding: .5rem .65rem; border-radius: .35rem;
+  background: #0f172a; color: #e2e8f0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .78rem; line-height: 1.45;
 }
+.saved-tool-card { max-width: 100%; }
 .approval-card {
   border: 1px solid rgba(2, 132, 199, .38);
   border-left: 4px solid #0284c7;

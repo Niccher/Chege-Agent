@@ -91,11 +91,14 @@ async def test_provider_timeout_emits_telemetry_and_preserves_partial_reasoning(
         run = db.get(Run, run_id)
         assert run.status == "failed"
 
-        # Partial reasoning + content persisted as assistant message
+        # Partial reasoning + content persisted as assistant message with failure metrics
         msgs = db.exec(select(Message).where(Message.session_id == session_id, Message.role == "assistant")).all()
         assert len(msgs) == 1
         assert msgs[0].thinking == "Let me design main.c first..."
         assert msgs[0].content == "Working on it..."
+        saved_metrics = json.loads(msgs[0].metrics_json or "{}")
+        assert saved_metrics["failure"]["failure_kind"] == "provider_timeout"
+        assert saved_metrics["failure"]["run_id"] == run_id
 
         # Structured failure event payload
         events = db.exec(select(Event).where(Event.run_id == run_id, Event.event_type == "run.failed")).all()
@@ -154,3 +157,26 @@ def test_parse_text_tool_calls_standalone_json_fallback(tmp_path: Path):
     # Normal prose containing JSON is NOT executed
     prose = 'Here is an example:\n{"name": "write_file", "arguments": {"path": "a.c", "content": ""}}'
     assert rm._parse_text_tool_calls(prose) == []
+
+
+def test_context_builder_skips_empty_failure_only_assistant_messages(tmp_path: Path):
+    from chege_agent.agent.context import ContextBuilder
+
+    proj = Project(slug="proj", name="Proj")
+    sess = DBSession(project_id=proj.id, title="Main")
+    history = [
+        Message(session_id=sess.id, role="user", content="Write hello world"),
+        Message(
+            session_id=sess.id,
+            role="assistant",
+            content="",
+            thinking="partial thought...",
+            thinking_ms=48400,
+            metrics_json=json.dumps({"failure": {"failure_kind": "run_timeout"}}),
+        ),
+        Message(session_id=sess.id, role="user", content="Continue"),
+    ]
+    cb = ContextBuilder(tmp_path, proj, sess)
+    assembled = cb.assemble_messages(history, cb.build_system_prompt())
+    roles = [m.role for m in assembled]
+    assert roles == ["system", "user", "user"]

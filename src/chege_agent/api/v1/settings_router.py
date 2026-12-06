@@ -29,8 +29,9 @@ POSITIVE_INTS = {
 FLOATS = {
     "default_temperature": (0.0, 2.0),
     "default_top_p": (0.0, 1.0),
+    "default_repeat_penalty": (0.5, 2.0),
 }
-OPTIONAL_INTS = {"openai_max_tokens": 1}
+OPTIONAL_INTS = {"openai_max_tokens": 1, "default_top_k": 1}
 
 
 class UpdateSettingsRequest(BaseModel):
@@ -46,6 +47,8 @@ class UpdateSettingsRequest(BaseModel):
     default_context_window: int | None = None
     default_temperature: float | None = None
     default_top_p: float | None = None
+    default_repeat_penalty: float | None = None
+    default_top_k: int | None = None
     max_steps: int | None = None
     run_timeout_seconds: int | None = None
     provider_timeout_seconds: int | None = None
@@ -54,6 +57,7 @@ class UpdateSettingsRequest(BaseModel):
     llamacpp_ctx: int | None = None
     ollama_num_ctx: int | None = None
     ollama_keep_alive: str | None = None
+    ollama_think: bool | None = None
     openai_max_tokens: int | None = None
 
 
@@ -188,6 +192,12 @@ def _validated_updates(request: UpdateSettingsRequest, settings: Settings) -> di
                 if not value or any(c in value for c in ("\n", "\r", "\0")):
                     raise HTTPException(400, detail="ollama_keep_alive is not valid")
                 updates[key] = value
+        elif key == "ollama_think":
+            if value is not None and not isinstance(value, bool):
+                raise HTTPException(400, detail="ollama_think must be true, false, or null")
+            updates[key] = value
+        elif key in OPTIONAL_INTS:
+            updates[key] = value
         elif value is not None:
             updates[key] = value
 
@@ -307,3 +317,150 @@ async def test_ollama(url: str | None = None, settings: Settings = Depends(get_s
             return {"status": "error", "message": f"Ollama returned HTTP {resp.status_code}"}
     except Exception as e:
         return {"status": "error", "message": f"Cannot reach Ollama: {str(e)}"}
+
+
+class ResetAppRequest(BaseModel):
+    confirm: str
+    reset_settings: bool = False
+    reset_mcp: bool = False
+    clear_logs: bool = False
+
+
+@router.post("/reset")
+async def reset_app(
+    request: ResetAppRequest,
+    settings: Settings = Depends(get_settings),
+):
+    """Factory-reset Chege Agent by removing all projects, threads, runs, and workspaces.
+
+    Preserves saved Settings/API keys, MCP servers, and logs unless explicitly opted in.
+    """
+    import shutil
+    from sqlmodel import Session as DBSess, select
+    from chege_agent.db.database import get_db_engine
+    from chege_agent.db.models import (
+        ApprovalPolicy,
+        Checkpoint,
+        Event,
+        Message,
+        Project,
+        Run,
+        Session as ThreadSession,
+        ToolCall,
+    )
+    from chege_agent.security.paths import resolve_in
+
+    if (request.confirm or "").strip() != "RESET":
+        raise HTTPException(400, detail="Type RESET exactly to confirm cleaning the app.")
+
+    deleted = {
+        "projects": 0,
+        "sessions": 0,
+        "runs": 0,
+        "messages": 0,
+        "events": 0,
+        "tool_calls": 0,
+        "checkpoints": 0,
+        "policies": 0,
+        "workspaces": 0,
+        "sandbox_containers": 0,
+        "settings_cleared": False,
+        "mcp_cleared": False,
+        "logs_cleared": 0,
+    }
+
+    with DBSess(get_db_engine()) as db:
+        active = db.exec(select(Run).where(Run.status == "running")).first()
+        if active is not None:
+            raise HTTPException(
+                409,
+                detail="Cannot clean app while a run is actively executing. Stop the active run first.",
+            )
+
+        for key, model_cls in (
+            ("events", Event),
+            ("tool_calls", ToolCall),
+            ("checkpoints", Checkpoint),
+            ("runs", Run),
+            ("messages", Message),
+            ("sessions", ThreadSession),
+            ("policies", ApprovalPolicy),
+            ("projects", Project),
+        ):
+            rows = db.exec(select(model_cls)).all()
+            deleted[key] = len(rows)
+            for row in rows:
+                db.delete(row)
+        db.commit()
+
+    # Remove all project workspace directories inside the configured projects/workdir root
+    work_root = (settings.projects_dir or settings.workdir).resolve()
+    if work_root.exists() and work_root.is_dir():
+        for child in list(work_root.iterdir()):
+            try:
+                safe_child = resolve_in(work_root, child.name)
+                if safe_child.is_dir() and not safe_child.is_symlink():
+                    shutil.rmtree(safe_child, ignore_errors=True)
+                else:
+                    safe_child.unlink(missing_ok=True)
+                deleted["workspaces"] += 1
+            except Exception:
+                continue
+
+    # Best-effort cleanup of Chege per-project sandbox containers and derived images
+    if settings.sandbox_backend == "docker":
+        try:
+            import docker
+
+            client = (
+                docker.from_env(timeout=10)
+                if (not settings.docker_socket_proxy or settings.docker_socket_proxy == "env")
+                else docker.DockerClient(base_url=settings.docker_socket_proxy, timeout=10)
+            )
+            prefix = f"{settings.sandbox_container_prefix}-"
+            for container in client.containers.list(all=True):
+                if (container.name or "").startswith(prefix):
+                    try:
+                        container.remove(force=True)
+                        deleted["sandbox_containers"] += 1
+                    except Exception:
+                        pass
+            img_prefix = f"{settings.sandbox_container_prefix}-img-"
+            for img in client.images.list():
+                for tag in (img.tags or []):
+                    if tag.startswith(img_prefix):
+                        try:
+                            client.images.remove(tag, force=True)
+                        except Exception:
+                            pass
+        except Exception:
+            pass
+
+    if request.reset_settings:
+        deleted["settings_cleared"] = bool(settings.clear_saved_settings())
+        get_settings.cache_clear()
+
+    if request.reset_mcp:
+        mcp_file = settings.data_dir / "mcp_servers.json"
+        if mcp_file.exists():
+            try:
+                mcp_file.unlink()
+                deleted["mcp_cleared"] = True
+            except Exception:
+                pass
+        try:
+            from chege_agent.tools.mcp_manager import get_mcp_manager
+
+            await get_mcp_manager().shutdown()
+        except Exception:
+            pass
+
+    if request.clear_logs and settings.logs_dir.exists():
+        for log_file in list(settings.logs_dir.glob("*.log*")):
+            try:
+                log_file.unlink(missing_ok=True)
+                deleted["logs_cleared"] += 1
+            except Exception:
+                pass
+
+    return {"status": "reset", "deleted": deleted}

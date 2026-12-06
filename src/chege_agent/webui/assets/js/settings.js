@@ -4,9 +4,11 @@
 
   const NUMERIC_FIELDS = [
     'default_context_window', 'max_steps', 'default_temperature', 'default_top_p',
+    'default_repeat_penalty', 'default_top_k',
     'run_timeout_seconds', 'provider_timeout_seconds', 'llamacpp_ctx',
     'ollama_num_ctx'
   ];
+  const NULLABLE_NUMERIC_FIELDS = new Set(['default_top_k']);
   const TEXT_FIELDS = [
     'default_provider', 'llamacpp_url', 'ollama_url',
     'sandbox_backend', 'llamacpp_model', 'ollama_model',
@@ -319,6 +321,9 @@
     if ($('default_context_window').value === '') $('default_context_window').value = 8192;
     if ($('llamacpp_ctx').value === '') $('llamacpp_ctx').value = 8192;
     if ($('ollama_num_ctx').value === '') $('ollama_num_ctx').value = 8192;
+    if ($('ollama_think')) {
+      $('ollama_think').value = settings.ollama_think === true ? 'true' : settings.ollama_think === false ? 'false' : '';
+    }
 
     // Build one persistent profile per cloud provider. The backend returns
     // masked tokens, so an untouched field is echoed back and recognised as
@@ -376,11 +381,16 @@
       sandbox_backend: $('sandbox_backend').value,
       llamacpp_model: $('llamacpp_model').value.trim() || null,
       ollama_model: $('ollama_model').value.trim() || null,
-      ollama_keep_alive: $('ollama_keep_alive').value.trim() || '15m'
+      ollama_keep_alive: $('ollama_keep_alive').value.trim() || '15m',
+      ollama_think: $('ollama_think') ? ($('ollama_think').value === 'true' ? true : $('ollama_think').value === 'false' ? false : null) : null
     };
     NUMERIC_FIELDS.forEach((key) => {
       const el = $(key);
-      if (!el || el.value === '') return;
+      if (!el) return;
+      if (el.value === '') {
+        if (NULLABLE_NUMERIC_FIELDS.has(key)) payload[key] = null;
+        return;
+      }
       const n = Number(el.value);
       if (Number.isFinite(n)) payload[key] = n;
     });
@@ -746,6 +756,45 @@
     document.addEventListener('click', (event) => {
       const btn = event.target.closest('[data-settings-catalog-url]');
       if (btn) streamDownload(btn.dataset.settingsCatalogUrl, btn.dataset.settingsCatalogName);
+    });
+    $('clean-app-btn')?.addEventListener('click', () => {
+      if ($('clean-confirm-input')) $('clean-confirm-input').value = '';
+      if ($('clean-confirm-btn')) $('clean-confirm-btn').disabled = true;
+      if ($('clean-reset-settings')) $('clean-reset-settings').checked = false;
+      if ($('clean-reset-mcp')) $('clean-reset-mcp').checked = false;
+      if ($('clean-clear-logs')) $('clean-clear-logs').checked = false;
+      const modalEl = $('clean-app-modal');
+      if (modalEl && window.bootstrap) bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    });
+    $('clean-confirm-input')?.addEventListener('input', (event) => {
+      if ($('clean-confirm-btn')) $('clean-confirm-btn').disabled = event.target.value.trim() !== 'RESET';
+    });
+    $('clean-confirm-btn')?.addEventListener('click', async () => {
+      const btn = $('clean-confirm-btn');
+      btn.disabled = true;
+      try {
+        const res = await Chege.api('/settings/reset', {
+          method: 'POST',
+          body: {
+            confirm: ($('clean-confirm-input')?.value || '').trim(),
+            reset_settings: Boolean($('clean-reset-settings')?.checked),
+            reset_mcp: Boolean($('clean-reset-mcp')?.checked),
+            clear_logs: Boolean($('clean-clear-logs')?.checked),
+          },
+        });
+        try { sessionStorage.removeItem('chege-run-resume'); } catch (_) {}
+        const modalEl = $('clean-app-modal');
+        if (modalEl && window.bootstrap) bootstrap.Modal.getInstance(modalEl)?.hide();
+        const d = res.deleted || {};
+        Chege.alertBox(
+          `App cleaned: removed ${d.projects || 0} project(s), ${d.sessions || 0} thread(s), ${d.runs || 0} run(s), and ${d.workspaces || 0} workspace(s).`,
+          'success'
+        );
+        await load();
+      } catch (e) {
+        btn.disabled = false;
+        Chege.alertBox('Could not clean app: ' + e.message, 'danger');
+      }
     });
     load();
     loadModelChoices();

@@ -38,6 +38,8 @@ WRITABLE_SETTING_KEYS = (
     "default_context_window",
     "default_temperature",
     "default_top_p",
+    "default_repeat_penalty",
+    "default_top_k",
     "max_steps",
     "run_timeout_seconds",
     "provider_timeout_seconds",
@@ -46,6 +48,7 @@ WRITABLE_SETTING_KEYS = (
     "llamacpp_ctx",
     "ollama_num_ctx",
     "ollama_keep_alive",
+    "ollama_think",
     "openai_max_tokens",
 )
 
@@ -127,6 +130,8 @@ class Settings(BaseSettings):
     default_context_window: int = 8192
     default_temperature: float = 0.2
     default_top_p: float = 0.9
+    default_repeat_penalty: float = 1.1
+    default_top_k: int | None = None
     max_steps: int = 50
     run_timeout_seconds: int = 600
     provider_timeout_seconds: int = 120
@@ -136,6 +141,7 @@ class Settings(BaseSettings):
     llamacpp_ctx: int = 8192          # detected llama-server n_ctx (restart required)
     ollama_num_ctx: int = 8192
     ollama_keep_alive: str = "15m"
+    ollama_think: bool | None = None
     openai_max_tokens: int | None = None
 
     def init_directories(self) -> None:

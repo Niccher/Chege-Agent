@@ -59,3 +59,12 @@ class BaseSandbox(ABC):
     async def list_processes(self) -> list[ProcessInfo]:
         """List active background processes."""
         pass
+
+    async def install_packages(
+        self,
+        manager: str,
+        packages: list[str],
+        timeout: int = 300,
+    ) -> tuple[int, str, str]:
+        """Install packages into the sandbox environment. Returns (exit_code, stdout, stderr)."""
+        return (1, "", "Package installation is not supported by this sandbox backend.")

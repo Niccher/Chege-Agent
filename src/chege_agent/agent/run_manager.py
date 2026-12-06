@@ -367,13 +367,16 @@ class RunManager:
                         temperature=settings.default_temperature,
                         top_p=settings.default_top_p,
                         keep_alive=settings.ollama_keep_alive,
+                        repeat_penalty=settings.default_repeat_penalty,
+                        top_k=settings.default_top_k,
+                        ollama_think=settings.ollama_think,
                     )
 
                     ctx_builder = ContextBuilder(
                         workspace_root, project_rec, session_rec,
                         max_budget=settings.default_context_window,
                     )
-                    system_prompt = ctx_builder.build_system_prompt()
+                    system_prompt = ctx_builder.build_system_prompt(use_native_tools=bool(tool_schemas))
 
                     # Auto-compaction: when unsummarized history exceeds ~75% of
                     # available history budget, summarize the oldest ~50% of turns.
@@ -479,47 +482,49 @@ class RunManager:
                         run.completion_tokens = completion_tokens
                         db.add(run)
 
-                        if partial_thinking or partial_content:
-                            db.add(
-                                Message(
-                                    session_id=session_id,
-                                    role="assistant",
-                                    content=partial_content or "",
-                                    thinking=partial_thinking or None,
-                                )
-                            )
-                        db.commit()
-
                         if is_run_timeout:
                             detail = str(exc).strip() or f"Run exceeded its {settings.run_timeout_seconds}s time limit"
                         else:
                             detail = str(exc).strip() or f"{type(exc).__name__}: provider request failed or timed out"
 
-                        await self.event_mgr.emit(
-                            db,
-                            run_id,
-                            "run.failed",
-                            {
-                                "error": detail,
-                                "failure_kind": failure_kind,
-                                "provider": provider_label,
-                                "model": model_name,
-                                "step": step + 1,
-                                "max_steps": max_steps,
-                                "last_phase": last_phase,
-                                "elapsed_ms": elapsed_ms,
-                                "step_elapsed_ms": step_elapsed_ms,
-                                "timeout_limit_ms": timeout_limit_ms,
-                                "timeout_setting": timeout_setting,
-                                "first_token_wait_ms": first_token_wait_ms,
-                                "reasoning_ms": fail_reasoning_ms,
-                                "generation_ms": fail_generation_ms,
-                                "partial_thinking": partial_thinking,
-                                "partial_content": partial_content,
-                                "prompt_tokens": prompt_tokens,
-                                "completion_tokens": completion_tokens,
-                            },
+                        failure_payload = {
+                            "run_id": run_id,
+                            "error": detail,
+                            "failure_kind": failure_kind,
+                            "provider": provider_label,
+                            "model": model_name,
+                            "step": step + 1,
+                            "max_steps": max_steps,
+                            "last_phase": last_phase,
+                            "elapsed_ms": elapsed_ms,
+                            "step_elapsed_ms": step_elapsed_ms,
+                            "timeout_limit_ms": timeout_limit_ms,
+                            "timeout_setting": timeout_setting,
+                            "first_token_wait_ms": first_token_wait_ms,
+                            "reasoning_ms": fail_reasoning_ms,
+                            "generation_ms": fail_generation_ms,
+                            "partial_thinking": partial_thinking,
+                            "partial_content": partial_content,
+                            "prompt_tokens": prompt_tokens,
+                            "completion_tokens": completion_tokens,
+                        }
+
+                        db.add(
+                            Message(
+                                session_id=session_id,
+                                role="assistant",
+                                content=partial_content or "",
+                                thinking=partial_thinking or None,
+                                thinking_ms=fail_reasoning_ms or None,
+                                metrics_json=json.dumps({
+                                    "failure": failure_payload,
+                                    "thinking_ms": fail_reasoning_ms,
+                                }),
+                            )
                         )
+                        db.commit()
+
+                        await self.event_mgr.emit(db, run_id, "run.failed", failure_payload)
 
                     try:
                         async with asyncio.timeout(remaining):
@@ -669,6 +674,7 @@ class RunManager:
                             role="assistant",
                             content=full_content,
                             thinking=full_thinking if full_thinking else None,
+                            thinking_ms=thinking_ms or None,
                             metrics_json=json.dumps(metrics),
                         )
                         db.add(assistant_msg)
@@ -688,11 +694,17 @@ class RunManager:
                         return
 
                     # Record assistant message with proposed tool calls
+                    step_thinking_ms = (
+                        int((thinking_ended - thinking_started) * 1000)
+                        if thinking_started is not None and thinking_ended is not None
+                        else 0
+                    )
                     assistant_msg = Message(
                         session_id=session_id,
                         role="assistant",
                         content=full_content,
                         thinking=full_thinking if full_thinking else None,
+                        thinking_ms=step_thinking_ms or None,
                         tool_calls_json=json.dumps(effective_tool_calls),
                     )
                     db.add(assistant_msg)
@@ -899,8 +911,17 @@ class RunManager:
                         db.add(tool_msg)
                         db.commit()
 
+                        tool_is_error = tool_record.status == "failed"
                         await self.event_mgr.emit(
-                            db, run_id, "tool.completed", {"tool": fn_name, "result": result_str[:400]}
+                            db,
+                            run_id,
+                            "tool.completed",
+                            {
+                                "tool": fn_name,
+                                "result": result_str[:4000],
+                                "is_error": tool_is_error,
+                                "duration_ms": _elapsed_ms_since(tool_record.created_at),
+                            },
                         )
 
                         if stalled_err is not None:

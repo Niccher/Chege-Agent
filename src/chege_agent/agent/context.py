@@ -36,7 +36,11 @@ class ContextBuilder:
                     pass
         return ""
 
-    def build_system_prompt(self, extra_instructions: str | None = None) -> str:
+    def build_system_prompt(
+        self,
+        extra_instructions: str | None = None,
+        use_native_tools: bool = True,
+    ) -> str:
         """Construct system instruction block without hardcoded host paths (CTX-03)."""
         rules = self.load_project_rules()
         lines = [
@@ -88,11 +92,15 @@ class ContextBuilder:
             "- Proactively inspect existing files using list_files, read_file, or grep before modifying anything.",
             "- When editing files, prefer edit_file with precise context matching instead of overwriting whole files.",
             "- After modifying code, run tests or validation commands using run_command to verify changes.",
+            "- If a required compiler, runtime, or CLI tool is missing in the sandbox (check with `which <bin>` or `command -v <bin>`), call `install_package` (e.g. apt: ['gcc', 'g++']) to install it into the project sandbox instead of giving up.",
             "- If the user asks you to create, edit, read, delete, compile, run or test files, call the corresponding tool. Do not describe a file write or shell command in prose and stop.",
             "- Never present a tool invocation as a shell snippet, `write_file path ...` line, or code block. A response that only describes tool commands without calling a tool is incomplete.",
-            "- In text protocol mode, invoke tools strictly using: <tool_call>{\"name\": \"tool_name\", \"arguments\": {...}}</tool_call>",
-            "- Explanations should be direct and concise.",
         ])
+        if not use_native_tools:
+            lines.append(
+                '- In text protocol mode, invoke tools strictly using: <tool_call>{"name": "tool_name", "arguments": {...}}</tool_call>'
+            )
+        lines.append("- Explanations should be direct and concise.")
 
         if extra_instructions:
             lines.extend(["", "## Extra User Instructions", extra_instructions])
@@ -141,6 +149,11 @@ class ContextBuilder:
                     tool_calls = json.loads(msg.tool_calls_json)
                 except Exception:
                     pass
+
+            # Skip persisted failure-only assistant markers (empty content and no tool_calls)
+            # so strict provider APIs (Anthropic, Gemini, OpenAI) never reject resumed history.
+            if msg.role == "assistant" and not content.strip() and not tool_calls:
+                continue
 
             item_tokens = estimate_tokens(content)
             if accumulated_tokens + item_tokens > remaining_budget:

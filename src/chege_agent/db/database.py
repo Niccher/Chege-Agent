@@ -94,6 +94,7 @@ def _ensure_column_migrations(engine) -> None:
         ("tool_calls", "llm_call_id", "VARCHAR"),
         ("sessions", "summary_text", "TEXT DEFAULT ''"),
         ("sessions", "summary_up_to_message_id", "VARCHAR"),
+        ("messages", "thinking_ms", "INTEGER"),
     ]
     for table, column, ddl_type in migrations:
         try:

@@ -9,6 +9,7 @@ from chege_agent.tools.file_tools import (
     WriteFileTool,
 )
 from chege_agent.tools.exec_tools import (
+    InstallPackageTool,
     ProcessKillTool,
     ProcessListTool,
     ProcessOutputTool,
@@ -71,6 +72,7 @@ class ToolRegistry:
             DeleteFileTool(),
             ListFilesTool(),
             RunCommandTool(),
+            InstallPackageTool(),
             ProcessStartTool(),
             ProcessOutputTool(),
             ProcessKillTool(),

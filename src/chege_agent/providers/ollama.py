@@ -88,17 +88,25 @@ class OllamaProvider(Provider):
                 msg_dict["tool_name"] = m.tool_name
             ollama_messages.append(msg_dict)
 
+        ollama_opts: dict = {
+            "num_ctx": options.num_ctx or 16384,  # AGT-01: enforce context window
+            "temperature": options.temperature,
+            "top_p": options.top_p,
+        }
+        if options.repeat_penalty is not None:
+            ollama_opts["repeat_penalty"] = options.repeat_penalty
+        if options.top_k is not None:
+            ollama_opts["top_k"] = options.top_k
+
         req_kwargs: dict = {
             "model": model,
             "messages": ollama_messages,
             "stream": True,
-            "options": {
-                "num_ctx": options.num_ctx or 16384,  # AGT-01: enforce context window
-                "temperature": options.temperature,
-                "top_p": options.top_p,
-            },
+            "options": ollama_opts,
             "keep_alive": options.keep_alive,
         }
+        if options.ollama_think is not None:
+            req_kwargs["think"] = options.ollama_think
 
         if tools:
             req_kwargs["tools"] = tools

@@ -123,3 +123,63 @@ class ProcessListTool(BaseTool):
             return ToolResult(content="No background processes currently running.")
         lines = [f"- [{p.id}] {p.name}: {p.status} (CMD: '{p.command}', PID: {p.pid})" for p in procs]
         return ToolResult(content="Active background processes:\n" + "\n".join(lines))
+
+
+import re as _re
+
+_PKG_NAME_RE = _re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._+@/-]{0,63}$")
+
+
+class InstallPackageInput(BaseModel):
+    manager: str = Field(
+        default="apt",
+        description="Package manager to use inside the isolated sandbox: 'apt' (system/compilers like gcc, g++, make, nodejs), 'pip' (Python packages), or 'npm' (global Node packages).",
+    )
+    packages: list[str] = Field(
+        ...,
+        min_length=1,
+        max_length=12,
+        description="List of package names to install (e.g. ['gcc', 'g++'] or ['pytest']).",
+    )
+
+
+class InstallPackageTool(BaseTool):
+    name = "install_package"
+    description = (
+        "Install missing compilers, runtimes, or libraries (apt, pip, or npm) into the "
+        "isolated project sandbox. Use after checking `which <binary>` when a required tool is missing."
+    )
+    risk = RiskLevel.EXEC
+    args_model = InstallPackageInput
+
+    async def run(self, ctx: ToolContext, args: InstallPackageInput) -> ToolResult:
+        manager = (args.manager or "apt").strip().lower()
+        if manager not in ("apt", "pip", "npm"):
+            return ToolResult(
+                content=f"Unsupported package manager '{manager}'. Allowed values: apt, pip, npm.",
+                is_error=True,
+            )
+
+        cleaned: list[str] = []
+        for raw in args.packages:
+            pkg = (raw or "").strip()
+            if (
+                not pkg
+                or pkg.startswith("-")
+                or "://" in pkg
+                or ".." in pkg
+                or not _PKG_NAME_RE.match(pkg)
+            ):
+                return ToolResult(
+                    content=f"Invalid or unsafe package name: {raw!r}",
+                    is_error=True,
+                )
+            cleaned.append(pkg)
+
+        exit_code, stdout, stderr = await ctx.sandbox.install_packages(manager, cleaned)
+        parts = [f"Exit code: {exit_code}"]
+        if stdout:
+            parts.append(f"STDOUT:\n{stdout}")
+        if stderr:
+            parts.append(f"STDERR:\n{stderr}")
+        return ToolResult(content="\n".join(parts), is_error=(exit_code != 0))

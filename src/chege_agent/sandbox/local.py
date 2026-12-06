@@ -217,3 +217,26 @@ class LocalSandbox(BaseSandbox):
                 )
             )
         return info_list
+
+    async def install_packages(
+        self,
+        manager: str,
+        packages: list[str],
+        timeout: int = 300,
+    ) -> tuple[int, str, str]:
+        import shlex
+        import sys
+
+        if manager == "pip":
+            quoted = " ".join(shlex.quote(p) for p in packages)
+            return await self.execute(
+                f"{shlex.quote(sys.executable)} -m pip install --no-cache-dir {quoted}",
+                cwd=".",
+                timeout=timeout,
+            )
+        return (
+            1,
+            "",
+            f"LocalSandbox refuses system-wide '{manager}' installs to protect the host OS. "
+            "Use Docker sandbox backend for on-demand apt/npm package installation.",
+        )
