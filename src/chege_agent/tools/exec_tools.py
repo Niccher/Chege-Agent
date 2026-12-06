@@ -132,8 +132,8 @@ _PKG_NAME_RE = _re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._+@/-]{0,63}$")
 
 class InstallPackageInput(BaseModel):
     manager: str = Field(
-        default="apt",
-        description="Package manager to use inside the isolated sandbox: 'apt' (system/compilers like gcc, g++, make, nodejs), 'pip' (Python packages), or 'npm' (global Node packages).",
+        default="auto",
+        description="Package manager inside the isolated sandbox: 'auto' (detect OS package manager), 'apt' (Debian/Ubuntu), 'dnf' (Fedora/Rocky/RPM), 'apk' (Alpine), 'pip' (Python), or 'npm' (global Node).",
     )
     packages: list[str] = Field(
         ...,
@@ -146,17 +146,17 @@ class InstallPackageInput(BaseModel):
 class InstallPackageTool(BaseTool):
     name = "install_package"
     description = (
-        "Install missing compilers, runtimes, or libraries (apt, pip, or npm) into the "
+        "Install missing compilers, runtimes, or libraries (auto, apt, dnf, apk, pip, or npm) into the "
         "isolated project sandbox. Use after checking `which <binary>` when a required tool is missing."
     )
     risk = RiskLevel.EXEC
     args_model = InstallPackageInput
 
     async def run(self, ctx: ToolContext, args: InstallPackageInput) -> ToolResult:
-        manager = (args.manager or "apt").strip().lower()
-        if manager not in ("apt", "pip", "npm"):
+        manager = (args.manager or "auto").strip().lower()
+        if manager not in ("auto", "apt", "dnf", "apk", "pip", "npm"):
             return ToolResult(
-                content=f"Unsupported package manager '{manager}'. Allowed values: apt, pip, npm.",
+                content=f"Unsupported package manager '{manager}'. Allowed values: auto, apt, dnf, apk, pip, npm.",
                 is_error=True,
             )
 

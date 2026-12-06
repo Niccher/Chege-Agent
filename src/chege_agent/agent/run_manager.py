@@ -58,6 +58,25 @@ class RunManager:
     def is_running(self, run_id: str) -> bool:
         return run_id in self._active_tasks and not self._active_tasks[run_id].done()
 
+    def has_active_run_for_project(self, project_slug: str) -> bool:
+        """Return True if any active background run belongs to `project_slug`."""
+        active_ids = [rid for rid, t in list(self._active_tasks.items()) if not t.done()]
+        if not active_ids:
+            return False
+        engine = get_db_engine()
+        with Session(engine) as db:
+            for rid in active_ids:
+                run = db.get(Run, rid)
+                if not run:
+                    continue
+                sess = db.get(DBSession, run.session_id)
+                if not sess:
+                    continue
+                proj = db.get(Project, sess.project_id)
+                if proj and proj.slug == project_slug:
+                    return True
+        return False
+
     async def cancel_run(self, run_id: str) -> bool:
         """Cancel an active run (AGT-05)."""
         if run_id in self._cancel_events:
@@ -367,6 +386,8 @@ class RunManager:
                 CheckpointManager.create_checkpoint(workspace_root, run_id, project_rec.id, db)
 
                 sandbox = self.sandbox_factory(workspace_root, project_rec.slug)
+                if hasattr(sandbox, "set_context"):
+                    sandbox.set_context(session_id=session_id, run_id=run_id)
                 project_id = project_rec.id
                 project_slug = project_rec.slug
                 verify_attempts = 0
@@ -1146,17 +1167,38 @@ class RunManager:
                                 tool_call_id=q["tc_id"],
                                 content="DEFERRED: Pending tool approvals in this turn must be resolved before asking the user.",
                             ))
-                        # Halt loop and wait for user approval (AGT-07)
+                        # Halt loop and wait for user approval one call at a time (AGT-07).
+                        # All pending calls are persisted in order, but only the first one is
+                        # surfaced to the UI so two approval cards never collide on screen.
                         run = db.get(Run, run_id)
                         run.status = "awaiting_approval"
                         db.add(run)
                         db.commit()
+                        first_proposal = dict(pending_proposals[0])
+                        first_proposal["queue_index"] = 1
+                        first_proposal["queue_total"] = len(pending_proposals)
                         await self.event_mgr.emit(
                             db, run_id, "run.phase",
-                            {"phase": "awaiting_approval", "label": "Waiting for your approval", "step": step + 1, "max_steps": max_steps},
+                            {
+                                "phase": "awaiting_approval",
+                                "label": (
+                                    f"Waiting for your approval (1 of {len(pending_proposals)})"
+                                    if len(pending_proposals) > 1
+                                    else "Waiting for your approval"
+                                ),
+                                "step": step + 1,
+                                "max_steps": max_steps,
+                            },
                         )
                         await self.event_mgr.emit(
-                            db, run_id, "tool.approval_required", {"pending": pending_proposals}
+                            db,
+                            run_id,
+                            "tool.approval_required",
+                            {
+                                "pending": [first_proposal],
+                                "queue_index": 1,
+                                "queue_total": len(pending_proposals),
+                            },
                         )
                         return
 
@@ -1257,7 +1299,14 @@ class RunManager:
         model_name: str,
         policy_mode: str = "auto_edit",
     ) -> None:
-        """Resume execution of an awaiting_approval run after user feedback (AGT-07)."""
+        """Resume execution of an awaiting_approval run after user feedback (AGT-07).
+
+        Validates and marks the run active synchronously so duplicate approval
+        clicks cannot collide, then executes the approved tool(s) sequentially
+        in a background task (streaming live SSE progress). If additional
+        pending approvals remain in the same turn, surfaces only the next single
+        approval after the current command finishes; otherwise resumes the LLM loop.
+        """
         engine = get_db_engine()
         with Session(engine, expire_on_commit=False) as db:
             run = db.get(Run, run_id)
@@ -1265,144 +1314,274 @@ class RunManager:
                 raise KeyError(f"Run {run_id} not found.")
             if run.status != "awaiting_approval":
                 raise ValueError(f"Run {run_id} is not awaiting approval (status: {run.status}).")
-
             session_rec = db.get(DBSession, run.session_id)
-            project_rec = db.get(Project, session_rec.project_id)
-            from chege_agent.core.config import get_settings
-            settings = get_settings()
-            workspace_root = settings.project_root(project_rec.slug)
-            sandbox = self.sandbox_factory(workspace_root, project_rec.slug)
-            await self.event_mgr.emit(
-                db, run_id, "run.phase", {"phase": "resuming", "label": "Resuming after approval", "step": 0, "max_steps": settings.max_steps}
-            )
-            tool_ctx = ToolContext(
-                project_slug=project_rec.slug,
-                workspace_root=workspace_root,
-                session_id=session_rec.id,
+            if not session_rec:
+                raise KeyError(f"Session {run.session_id} not found.")
+            effective_policy = policy_mode or run.policy_mode or "auto_edit"
+            run.status = "running"
+            db.add(run)
+            db.commit()
+            session_id = session_rec.id
+
+        cancel_evt = asyncio.Event()
+        self._cancel_events[run_id] = cancel_evt
+        task = asyncio.create_task(
+            self._process_approvals_and_continue(
                 run_id=run_id,
-                sandbox=sandbox,
-                db=db,
+                session_id=session_id,
+                approvals=list(approvals),
+                model_name=model_name,
+                policy_mode=effective_policy,
+                cancel_evt=cancel_evt,
             )
+        )
+        self._active_tasks[run_id] = task
 
-            # Process user approvals
-            for item in approvals:
-                call_id = item.get("id")
-                action = item.get("action")  # "approve" or "reject"
-                edited_args = item.get("arguments")
+    async def _process_approvals_and_continue(
+        self,
+        run_id: str,
+        session_id: str,
+        approvals: list[dict],
+        model_name: str,
+        policy_mode: str,
+        cancel_evt: asyncio.Event,
+    ) -> None:
+        engine = get_db_engine()
+        from chege_agent.core.config import get_settings
+        settings = get_settings()
+        should_resume_loop = False
+        try:
+            with Session(engine, expire_on_commit=False) as db:
+                run = db.get(Run, run_id)
+                session_rec = db.get(DBSession, session_id)
+                project_rec = db.get(Project, session_rec.project_id)
+                workspace_root = settings.project_root(project_rec.slug)
+                sandbox = self.sandbox_factory(workspace_root, project_rec.slug)
+                if hasattr(sandbox, "set_context"):
+                    sandbox.set_context(session_id=session_id, run_id=run_id)
+                await self.event_mgr.emit(
+                    db,
+                    run_id,
+                    "run.phase",
+                    {"phase": "resuming", "label": "Executing approved action", "step": 0, "max_steps": settings.max_steps},
+                )
+                tool_ctx = ToolContext(
+                    project_slug=project_rec.slug,
+                    workspace_root=workspace_root,
+                    session_id=session_rec.id,
+                    run_id=run_id,
+                    sandbox=sandbox,
+                    db=db,
+                    cancel_evt=cancel_evt,
+                )
 
-                tc = db.get(ToolCall, call_id)
-                if not tc or tc.run_id != run_id or tc.status != "pending":
-                    continue
+                for item in approvals:
+                    if cancel_evt.is_set():
+                        break
+                    call_id = item.get("id")
+                    action = item.get("action")  # "approve" or "reject"
+                    edited_args = item.get("arguments")
 
-                tool_call_ref = tc.llm_call_id or tc.id
-                tool_instance = self.registry.get(tc.tool_name)
+                    tc = db.get(ToolCall, call_id)
+                    if not tc or tc.run_id != run_id or tc.status != "pending":
+                        continue
 
-                if action == "approve":
-                    if not tool_instance:
-                        tc.status = "error"
-                        res_content = f"ERROR: Approved tool '{tc.tool_name}' is not registered in the active tool catalog."
-                        tc.error = res_content
+                    tool_call_ref = tc.llm_call_id or tc.id
+                    tool_instance = self.registry.get(tc.tool_name)
+
+                    if action == "approve":
+                        if not tool_instance:
+                            tc.status = "error"
+                            res_content = f"ERROR: Approved tool '{tc.tool_name}' is not registered in the active tool catalog."
+                            tc.error = res_content
+                            db.add(tc)
+                            db.commit()
+                            db.add(Message(
+                                session_id=session_rec.id,
+                                role="tool",
+                                tool_name=tc.tool_name,
+                                tool_call_id=tool_call_ref,
+                                content=res_content,
+                            ))
+                            db.commit()
+                            continue
+
+                        args_to_use = edited_args if edited_args is not None else json.loads(tc.arguments_json)
+                        tc.status = "executing"
+                        if edited_args is not None:
+                            tc.edited_by_user = True
+                            tc.arguments_json = json.dumps(edited_args)
                         db.add(tc)
                         db.commit()
-                        tool_msg = Message(
+
+                        if governance.grant_required(db, tc.tool_name):
+                            governance.grant_tool(db, run_id, tc.tool_name)
+
+                        if not governance.is_enabled(db, tc.tool_name):
+                            res_content = f"ERROR: Tool '{tc.tool_name}' was disabled before approval; not executed."
+                            tc.status = "failed"
+                            tc.error = res_content
+                        else:
+                            await self.event_mgr.emit(
+                                db,
+                                run_id,
+                                "run.phase",
+                                {"phase": "tool", "label": f"Running {tc.tool_name}", "step": 0, "max_steps": settings.max_steps},
+                            )
+                            await self.event_mgr.emit(
+                                db,
+                                run_id,
+                                "tool.started",
+                                {"tool": tc.tool_name, "arguments": args_to_use},
+                            )
+                            try:
+                                args_obj = tool_instance.args_model(**args_to_use)
+                                result = await tool_instance.run(tool_ctx, args_obj)
+                                res_content = result.content
+                                if not result.is_error and tc.tool_name in ("write_file", "edit_file", "delete_file"):
+                                    self._modified_runs.add(run_id)
+                                tc.status = "failed" if result.is_error else "completed"
+                            except Exception as ex:
+                                res_content = f"ERROR: {str(ex)}"
+                                tc.status = "failed"
+                                tc.error = res_content
+                            tc.result = res_content
+                            await self.event_mgr.emit(
+                                db,
+                                run_id,
+                                "tool.completed",
+                                {
+                                    "tool": tc.tool_name,
+                                    "result": res_content[:4000],
+                                    "is_error": tc.status == "failed",
+                                    "duration_ms": _elapsed_ms_since(tc.created_at),
+                                },
+                            )
+
+                        db.add(tc)
+                        db.add(Message(
                             session_id=session_rec.id,
                             role="tool",
                             tool_name=tc.tool_name,
                             tool_call_id=tool_call_ref,
                             content=res_content,
-                        )
-                        db.add(tool_msg)
+                        ))
                         db.commit()
-                        continue
-
-                    args_to_use = edited_args if edited_args is not None else json.loads(tc.arguments_json)
-                    tc.status = "approved"
-                    if edited_args is not None:
-                        tc.edited_by_user = True
-                        tc.arguments_json = json.dumps(edited_args)
-                    db.add(tc)
-                    db.commit()
-
-                    # Approving a grant prompt records a run-scoped grant.
-                    if governance.grant_required(db, tc.tool_name):
-                        governance.grant_tool(db, run_id, tc.tool_name)
-
-                    if not governance.is_enabled(db, tc.tool_name):
-                        res_content = f"ERROR: Tool '{tc.tool_name}' was disabled before approval; not executed."
-                        tc.status = "failed"
-                        tc.error = res_content
                     else:
-                        await self.event_mgr.emit(
-                            db, run_id, "run.phase",
-                            {"phase": "tool", "label": f"Running {tc.tool_name}", "step": 0, "max_steps": settings.max_steps},
-                        )
-                        await self.event_mgr.emit(
-                            db, run_id, "tool.started",
-                            {"tool": tc.tool_name, "arguments": args_to_use},
-                        )
-                        try:
-                            args_obj = tool_instance.args_model(**args_to_use)
-                            result = await tool_instance.run(tool_ctx, args_obj)
-                            res_content = result.content
-                            if not result.is_error and tc.tool_name in ("write_file", "edit_file", "delete_file"):
-                                self._modified_runs.add(run_id)
-                            tc.status = "failed" if result.is_error else "completed"
-                        except Exception as ex:
-                            res_content = f"ERROR: {str(ex)}"
-                            tc.status = "failed"
-                            tc.error = res_content
-                        tc.result = res_content
-                        await self.event_mgr.emit(
-                            db, run_id, "tool.completed",
-                            {"tool": tc.tool_name, "result": res_content[:400]},
-                        )
+                        tc.status = "rejected"
+                        db.add(tc)
+                        db.commit()
+                        db.add(Message(
+                            session_id=session_rec.id,
+                            role="tool",
+                            tool_name=tc.tool_name,
+                            tool_call_id=tool_call_ref,
+                            content="ERROR: User denied execution of this tool call.",
+                        ))
+                        db.commit()
 
-                    db.add(tc)
-                    tool_msg = Message(
-                        session_id=session_rec.id,
-                        role="tool",
-                        tool_name=tc.tool_name,
-                        tool_call_id=tool_call_ref,
-                        content=res_content,
+                if cancel_evt.is_set():
+                    run = db.get(Run, run_id)
+                    if run and run.status == "running":
+                        run.status = "cancelled"
+                        run.completed_at = utc_now()
+                        run.duration_ms = _elapsed_ms_since(run.created_at)
+                        db.add(run)
+                        db.commit()
+                        await self.event_mgr.emit(db, run_id, "run.cancelled", {"status": "cancelled"})
+                    return
+
+                # Check if additional pending approvals remain for this run.
+                # Only surface the NEXT single pending call so approvals stay strictly sequential.
+                remaining_pending = list(
+                    db.exec(
+                        select(ToolCall)
+                        .where(
+                            ToolCall.run_id == run_id,
+                            ToolCall.status == "pending",
+                            ToolCall.tool_name != "ask_user",
+                        )
+                        .order_by(ToolCall.created_at.asc())
+                    ).all()
+                )
+                if remaining_pending:
+                    next_tc = remaining_pending[0]
+                    try:
+                        next_args = json.loads(next_tc.arguments_json or "{}")
+                    except Exception:
+                        next_args = {}
+                    next_proposal = {
+                        "id": next_tc.id,
+                        "tool": next_tc.tool_name,
+                        "arguments": next_args,
+                        "risk": next_tc.risk,
+                        "reason": f"Approval required for {next_tc.tool_name}",
+                        "queue_index": 1,
+                        "queue_total": len(remaining_pending),
+                    }
+                    run = db.get(Run, run_id)
+                    run.status = "awaiting_approval"
+                    db.add(run)
+                    db.commit()
+                    await self.event_mgr.emit(
+                        db,
+                        run_id,
+                        "run.phase",
+                        {
+                            "phase": "awaiting_approval",
+                            "label": (
+                                f"Waiting for your approval ({len(remaining_pending)} remaining)"
+                                if len(remaining_pending) > 1
+                                else "Waiting for your approval"
+                            ),
+                            "step": 0,
+                            "max_steps": settings.max_steps,
+                        },
                     )
-                    db.add(tool_msg)
-                    db.commit()
-                else:
-                    tc.status = "rejected"
-                    db.add(tc)
-                    db.commit()
-                    tool_msg = Message(
-                        session_id=session_rec.id,
-                        role="tool",
-                        tool_name=tc.tool_name,
-                        tool_call_id=tool_call_ref,
-                        content="ERROR: User denied execution of this tool call.",
+                    await self.event_mgr.emit(
+                        db,
+                        run_id,
+                        "tool.approval_required",
+                        {
+                            "pending": [next_proposal],
+                            "queue_index": 1,
+                            "queue_total": len(remaining_pending),
+                        },
                     )
-                    db.add(tool_msg)
+                    return
+
+                should_resume_loop = True
+        except Exception as e:
+            logger.error(f"Error processing approval for run {run_id}: {e}", exc_info=True)
+            with Session(engine, expire_on_commit=False) as db:
+                run = db.get(Run, run_id)
+                if run and run.status not in ("completed", "cancelled"):
+                    run.status = "failed"
+                    run.completed_at = utc_now()
+                    run.duration_ms = _elapsed_ms_since(run.created_at)
+                    db.add(run)
                     db.commit()
+                    await self.event_mgr.emit(
+                        db, run_id, "run.failed",
+                        {"error": str(e).strip() or f"{type(e).__name__}: approval execution failed"},
+                    )
+            return
+        finally:
+            if not should_resume_loop:
+                self._active_tasks.pop(run_id, None)
+                self._cancel_events.pop(run_id, None)
 
-            # Set run back to running and resume loop
-            effective_policy = policy_mode or run.policy_mode or "auto_edit"
-            run.status = "running"
-            db.add(run)
-            db.commit()
-
-        cancel_evt = asyncio.Event()
-        self._cancel_events[run_id] = cancel_evt
-        task = asyncio.create_task(
-            self._execute_loop(
+        if should_resume_loop:
+            await self._execute_loop(
                 run_id=run_id,
-                session_id=session_rec.id,
-                user_prompt=None,  # continuing existing conversation
+                session_id=session_id,
+                user_prompt=None,
                 model_name=model_name,
                 max_steps=settings.max_steps,
-                policy_mode=effective_policy,
+                policy_mode=policy_mode,
                 cancel_evt=cancel_evt,
-                # No provider_name: _execute_loop reuses self._providers[run_id]
                 provider_name=None,
             )
-        )
-        self._active_tasks[run_id] = task
 
     async def reply_to_run(
         self,

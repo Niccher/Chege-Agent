@@ -1,4 +1,6 @@
+import asyncio
 from contextlib import asynccontextmanager
+import time
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_swagger_ui_html
@@ -36,6 +38,55 @@ def _mark_orphaned_runs_interrupted() -> int:
     return count
 
 
+async def _idle_sandbox_reaper_loop() -> None:
+    """Periodically stop & remove idle sandbox containers (preserving derived images)."""
+    while True:
+        await asyncio.sleep(600)
+        try:
+            settings = get_settings()
+            ttl_min = int(getattr(settings, "sandbox_idle_ttl_minutes", 0) or 0)
+            if settings.sandbox_backend != "docker" or ttl_min <= 0:
+                continue
+            from chege_agent.api.v1.runs_router import get_run_manager
+            from chege_agent.sandbox.docker import DockerSandbox, get_project_last_used
+
+            run_mgr = get_run_manager(settings=settings)
+            cutoff = time.monotonic() - (ttl_min * 60)
+            import docker
+            client = (
+                docker.from_env(timeout=15)
+                if not settings.docker_socket_proxy or settings.docker_socket_proxy == "env"
+                else docker.DockerClient(base_url=settings.docker_socket_proxy, timeout=15)
+            )
+            c_prefix = f"{settings.sandbox_container_prefix}-"
+            for c in await asyncio.to_thread(client.containers.list, all=True):
+                name = (c.name or "").lstrip("/")
+                if not name.startswith(c_prefix):
+                    continue
+                slug = name[len(c_prefix):]
+                if run_mgr.has_active_run_for_project(slug):
+                    continue
+                last_used = get_project_last_used(slug)
+                if last_used is not None and last_used < cutoff:
+                    sbx = DockerSandbox(
+                        workspace_root=settings.project_root(slug),
+                        project_slug=slug,
+                        image=settings.default_sandbox_image,
+                        docker_host=settings.docker_socket_proxy,
+                        container_prefix=settings.sandbox_container_prefix,
+                        host_workspace_root=settings.host_project_root(slug),
+                    )
+                    await asyncio.to_thread(
+                        sbx.remove_container,
+                        reason=f"Reaped after {ttl_min}m idle (derived image preserved)",
+                        action="container.reaped",
+                    )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.debug(f"Idle sandbox reaper pass skipped: {exc}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup: configure logging, initialize database, sweep orphaned runs, connect MCP servers
@@ -48,8 +99,14 @@ async def lifespan(app: FastAPI):
     from chege_agent.tools.mcp_manager import get_mcp_manager
     mcp_mgr = get_mcp_manager()
     await mcp_mgr.startup()
+    reaper_task = asyncio.create_task(_idle_sandbox_reaper_loop())
     yield
     # Shutdown
+    reaper_task.cancel()
+    try:
+        await reaper_task
+    except asyncio.CancelledError:
+        pass
     await mcp_mgr.shutdown()
     logger.info("Shutting down Chege Agent harness.")
 

@@ -319,6 +319,16 @@
           <input id="new-project-stack" class="form-control" placeholder="e.g. Python, FastAPI, PostgreSQL">
         </div>
         <div class="mb-2">
+          <label class="form-label" for="new-project-sandbox-image">Sandbox base image</label>
+          <select id="new-project-sandbox-image" class="form-control form-control-sm">
+            <option value="">Debian 13 + Python 3.12 (Default · apt / pip)</option>
+            <option value="fedora:41">Fedora 41 (RPM · dnf)</option>
+            <option value="rockylinux:9">Rocky Linux 9 (Enterprise RPM · dnf)</option>
+            <option value="alpine:3.21">Alpine 3.21 (Lightweight · apk)</option>
+          </select>
+          <span class="chege-setting-help">Non-Debian images are automatically bootstrapped on first run with bash, git, and isolated UID 10001.</span>
+        </div>
+        <div class="mb-2">
           <label class="form-label" for="new-project-notes">Notes</label>
           <textarea id="new-project-notes" class="form-control" rows="2" placeholder="Anything the agent should know (optional)"></textarea>
         </div>

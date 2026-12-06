@@ -103,6 +103,7 @@ class Settings(BaseSettings):
     docker_socket_proxy: str = "tcp://docker-socket-proxy:2375"
     default_sandbox_image: str = "chege-agent-sandbox-polyglot:latest"
     sandbox_container_prefix: str = "chege-agent-sandbox"
+    sandbox_idle_ttl_minutes: int = 60
 
     # Default LLM Provider (MDL-01). Any id from the provider catalog is valid
     # (llama_cpp, ollama, openai, deepseek, gemini, grok, ...).

@@ -27,10 +27,24 @@ def get_run_manager(settings: Settings = Depends(get_settings)) -> RunManager:
 
     def sandbox_factory(workspace_root, slug):
         if settings.sandbox_backend == "docker":
+            base_image = settings.default_sandbox_image
+            try:
+                import json as _json
+                from chege_agent.db.database import get_db_engine
+                from chege_agent.db.models import Project as _Project
+
+                with Session(get_db_engine()) as _db:
+                    proj = _db.exec(select(_Project).where(_Project.slug == slug)).first()
+                    if proj and proj.settings_json:
+                        cfg = _json.loads(proj.settings_json)
+                        if isinstance(cfg, dict) and cfg.get("sandbox_base_image"):
+                            base_image = str(cfg["sandbox_base_image"]).strip() or base_image
+            except Exception:
+                pass
             return DockerSandbox(
                 workspace_root,
                 slug,
-                image=settings.default_sandbox_image,
+                image=base_image,
                 docker_host=settings.docker_socket_proxy,
                 container_prefix=settings.sandbox_container_prefix,
                 host_workspace_root=settings.host_project_root(slug),

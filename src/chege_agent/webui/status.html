@@ -163,6 +163,79 @@
           </div>
         </div>
       </div>
+
+      <!-- Sandboxes & Images Manager -->
+      <div class="row g-3 mt-3">
+        <div class="col-12">
+          <div class="chege-status-card">
+            <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+              <h3 class="card-title mb-0"><i class="fas fa-cubes chege-section-icon"></i>Sandboxes &amp; Images
+                <span id="sandbox-ttl-badge" class="chege-status-badge ms-2">Idle TTL: —</span>
+              </h3>
+              <div class="d-flex gap-2">
+                <button id="sandbox-prune-btn" type="button" class="btn btn-xs btn-outline-warning" title="Remove stopped sandbox containers and dangling image layers">
+                  <i class="fas fa-broom me-1"></i>Prune unused
+                </button>
+              </div>
+            </div>
+            <div class="card-body p-0">
+              <div id="sandbox-alert" class="px-3 pt-2 d-none"></div>
+              <div class="table-responsive">
+                <table class="table table-sm align-middle m-0">
+                  <thead>
+                    <tr>
+                      <th>Project</th>
+                      <th>Container</th>
+                      <th>Image / Base</th>
+                      <th>Status</th>
+                      <th class="text-end">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="sandbox-container-rows">
+                    <tr><td colspan="5" class="text-muted px-3 py-2">Loading sandboxes…</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="row g-3 mt-2">
+        <div class="col-lg-5">
+          <div class="chege-status-card h-100">
+            <div class="card-header"><h3 class="card-title mb-0"><i class="fas fa-layer-group chege-section-icon"></i>Derived Project Images</h3></div>
+            <div class="card-body p-0">
+              <div class="table-responsive">
+                <table class="table table-sm align-middle m-0">
+                  <thead><tr><th>Project</th><th>Image Tag</th><th>Size</th><th class="text-end">Action</th></tr></thead>
+                  <tbody id="sandbox-image-rows">
+                    <tr><td colspan="4" class="text-muted px-3 py-2">Loading images…</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="col-lg-7">
+          <div class="chege-status-card h-100">
+            <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+              <h3 class="card-title mb-0"><i class="fas fa-clock-rotate-left chege-section-icon"></i>Sandbox Lifecycle Log</h3>
+              <input id="sandbox-event-filter" type="search" class="form-control form-control-sm" style="max-width: 210px;" placeholder="Filter by project slug…">
+            </div>
+            <div class="card-body p-0" style="max-height: 360px; overflow: auto;">
+              <div class="table-responsive">
+                <table class="table table-sm align-middle m-0">
+                  <thead><tr><th>Time</th><th>Project / Thread</th><th>Action</th><th>Image / Details</th><th>Duration</th></tr></thead>
+                  <tbody id="sandbox-event-rows">
+                    <tr><td colspan="5" class="text-muted px-3 py-2">Loading lifecycle log…</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
     </div></section>
   </main>
   <div id="chege-footer"></div>
@@ -283,8 +356,168 @@
       $('grant-prompts').textContent = e.message;
     }
 
+    await refreshSandboxes();
     $('last-checked').textContent = 'Updated ' + new Date().toLocaleTimeString();
   }
+
+  function fmtBytes(n) {
+    const v = Number(n || 0);
+    if (!v) return '—';
+    if (v < 1024 * 1024) return (v / 1024).toFixed(1) + ' KB';
+    if (v < 1024 * 1024 * 1024) return (v / (1024 * 1024)).toFixed(1) + ' MB';
+    return (v / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+  }
+
+  function showSandboxAlert(msg, kind) {
+    const el = $('sandbox-alert');
+    if (!el) return;
+    if (!msg) { el.classList.add('d-none'); el.innerHTML = ''; return; }
+    el.classList.remove('d-none');
+    el.innerHTML = `<div class="alert alert-${esc(kind || 'info')} py-1 px-2 small mb-2">${esc(msg)}</div>`;
+  }
+
+  async function refreshSandboxEvents() {
+    const filter = ($('sandbox-event-filter')?.value || '').trim();
+    const qs = new URLSearchParams({ limit: '100' });
+    if (filter) qs.set('project_slug', filter);
+    try {
+      const data = await Chege.api('/sandboxes/events?' + qs.toString());
+      const rows = data.events || [];
+      if (!rows.length) {
+        $('sandbox-event-rows').innerHTML = '<tr><td colspan="5" class="text-muted px-3 py-2">No sandbox lifecycle events recorded yet.</td></tr>';
+        return;
+      }
+      $('sandbox-event-rows').innerHTML = rows.map((ev) => {
+        const ts = ev.created_at ? new Date(ev.created_at).toLocaleString() : '—';
+        const threadLink = ev.session_id
+          ? ` <a href="/app/c/${encodeURIComponent(ev.session_id)}" class="small text-decoration-none" title="Open chat thread"><i class="fas fa-arrow-up-right-from-square"></i></a>`
+          : '';
+        const pkgs = Array.isArray(ev.packages) && ev.packages.length ? ` [${ev.packages.join(', ')}]` : '';
+        const dur = ev.duration_ms ? (ev.duration_ms >= 1000 ? (ev.duration_ms / 1000).toFixed(1) + 's' : ev.duration_ms + 'ms') : '—';
+        const stKind = ev.status === 'ok' ? 'ok' : 'bad';
+        return `<tr>
+          <td class="small text-nowrap">${esc(ts)}</td>
+          <td class="small"><code>${esc(ev.project_slug)}</code>${threadLink}</td>
+          <td class="small">${badge(ev.action, stKind)}</td>
+          <td class="small"><code>${esc(ev.image_tag || ev.container_name || '')}</code>${esc(pkgs)}<div class="text-muted">${esc(ev.details || '')}</div></td>
+          <td class="small text-nowrap">${esc(dur)}</td>
+        </tr>`;
+      }).join('');
+    } catch (e) {
+      $('sandbox-event-rows').innerHTML = `<tr><td colspan="5" class="text-danger px-3 py-2">${esc(e.message)}</td></tr>`;
+    }
+  }
+
+  async function refreshSandboxes() {
+    try {
+      const data = await Chege.api('/sandboxes');
+      const ttl = Number(data.idle_ttl_minutes || 0);
+      $('sandbox-ttl-badge').textContent = ttl > 0 ? `Idle TTL: ${ttl}m` : 'Idle TTL: off';
+
+      const containers = data.containers || [];
+      if (!data.docker_ok && data.docker_error) {
+        $('sandbox-container-rows').innerHTML = `<tr><td colspan="5" class="text-warning px-3 py-2">Docker sandbox proxy unreachable: ${esc(data.docker_error)}</td></tr>`;
+      } else if (!containers.length) {
+        $('sandbox-container-rows').innerHTML = '<tr><td colspan="5" class="text-muted px-3 py-2">No project sandbox containers running yet. A container is spun up automatically on the first tool call.</td></tr>';
+      } else {
+        $('sandbox-container-rows').innerHTML = containers.map((c) => `
+          <tr>
+            <td><strong>${esc(c.project_slug)}</strong>${c.active_run ? ' ' + badge('active run', 'warn') : ''}</td>
+            <td><code class="small">${esc(c.name)}</code></td>
+            <td class="small"><code>${esc(c.image)}</code><div class="text-muted">base: ${esc(c.base_image)}</div></td>
+            <td>${badge(c.status, c.status === 'running' ? 'ok' : 'warn')}</td>
+            <td class="text-end text-nowrap">
+              <button type="button" class="btn btn-xs btn-outline-primary sbx-recreate" data-slug="${esc(c.project_slug)}" title="Spin up a fresh container">
+                <i class="fas fa-rotate"></i> Recreate
+              </button>
+              <button type="button" class="btn btn-xs btn-outline-danger sbx-del-container" data-slug="${esc(c.project_slug)}" title="Remove container (keeps derived image)">
+                <i class="fas fa-trash"></i> Container
+              </button>
+            </td>
+          </tr>`).join('');
+      }
+
+      const images = data.images || [];
+      if (!images.length) {
+        $('sandbox-image-rows').innerHTML = '<tr><td colspan="4" class="text-muted px-3 py-2">No derived per-project images built yet.</td></tr>';
+      } else {
+        $('sandbox-image-rows').innerHTML = images.map((im) => `
+          <tr>
+            <td><code>${esc(im.project_slug)}</code></td>
+            <td class="small"><code>${esc(im.tag)}</code></td>
+            <td class="small text-nowrap">${esc(fmtBytes(im.size_bytes))}</td>
+            <td class="text-end">
+              <button type="button" class="btn btn-xs btn-outline-danger sbx-del-image" data-slug="${esc(im.project_slug)}" title="Remove container + derived image (next run starts clean from base image)">
+                <i class="fas fa-trash-can"></i> Reset
+              </button>
+            </td>
+          </tr>`).join('');
+      }
+
+      document.querySelectorAll('.sbx-recreate').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const slug = btn.dataset.slug;
+          btn.disabled = true;
+          try {
+            await Chege.api(`/sandboxes/recreate/${encodeURIComponent(slug)}`, { method: 'POST' });
+            showSandboxAlert(`Recreated fresh sandbox container for "${slug}".`, 'success');
+            await refreshSandboxes();
+          } catch (e) {
+            showSandboxAlert(e.message, 'danger');
+            btn.disabled = false;
+          }
+        });
+      });
+      document.querySelectorAll('.sbx-del-container').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const slug = btn.dataset.slug;
+          if (!confirm(`Delete sandbox container for "${slug}"? Its derived image is kept and a fresh container will spin up automatically on the next run.`)) return;
+          btn.disabled = true;
+          try {
+            await Chege.api(`/sandboxes/containers/${encodeURIComponent(slug)}`, { method: 'DELETE' });
+            showSandboxAlert(`Removed sandbox container for "${slug}".`, 'info');
+            await refreshSandboxes();
+          } catch (e) {
+            showSandboxAlert(e.message, 'danger');
+            btn.disabled = false;
+          }
+        });
+      });
+      document.querySelectorAll('.sbx-del-image').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const slug = btn.dataset.slug;
+          if (!confirm(`Delete derived image and container for "${slug}"? Installed packages will be wiped and the next run will create a clean sandbox from the base image.`)) return;
+          btn.disabled = true;
+          try {
+            await Chege.api(`/sandboxes/images/${encodeURIComponent(slug)}`, { method: 'DELETE' });
+            showSandboxAlert(`Reset sandbox image and container for "${slug}".`, 'warning');
+            await refreshSandboxes();
+          } catch (e) {
+            showSandboxAlert(e.message, 'danger');
+            btn.disabled = false;
+          }
+        });
+      });
+    } catch (e) {
+      $('sandbox-container-rows').innerHTML = `<tr><td colspan="5" class="text-danger px-3 py-2">${esc(e.message)}</td></tr>`;
+    }
+    await refreshSandboxEvents();
+  }
+
+  $('sandbox-prune-btn')?.addEventListener('click', async () => {
+    const btn = $('sandbox-prune-btn');
+    btn.disabled = true;
+    try {
+      const res = await Chege.api('/sandboxes/prune', { method: 'POST' });
+      showSandboxAlert(`Pruned ${res.removed_containers} stopped container(s) and ${res.removed_dangling_layers} dangling layer(s) (${fmtBytes(res.reclaimed_bytes)} reclaimed).`, 'success');
+      await refreshSandboxes();
+    } catch (e) {
+      showSandboxAlert(e.message, 'danger');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  $('sandbox-event-filter')?.addEventListener('input', refreshSandboxEvents);
 
   $('refresh-status').addEventListener('click', refreshStatus);
   refreshStatus();

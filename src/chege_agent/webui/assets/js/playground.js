@@ -1504,45 +1504,48 @@
     zone.innerHTML = '';
     if (!state.pending.length) { zone.classList.add('d-none'); return; }
     zone.classList.remove('d-none');
-    state.pending.forEach((item) => {
-      const toolName = item.tool_name || item.tool || 'tool';
-      const card = document.createElement('div');
-      card.className = 'approval-card';
-      card.dataset.id = item.id;
-      const argText = JSON.stringify(item.arguments || {}, null, 2);
-      const lineCount = Math.min(12, Math.max(4, argText.split('\n').length + 1));
-      card.innerHTML = `
-        <div class="approval-card-header">
-          <span class="approval-title"><i class="fas fa-shield-halved me-1"></i>Approval required: <code>${esc(toolName)}</code></span>
-          <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle">Action confirmation</span>
-        </div>
-        <div class="small text-muted mb-2">Reason: ${esc(item.reason || 'high-risk action')}</div>
-        <textarea class="form-control approval-args-input mb-2" rows="${lineCount}" spellcheck="false">${esc(argText)}</textarea>
-        <div class="d-flex flex-wrap align-items-center gap-2">
-          <button type="button" class="btn btn-sm btn-success approve"><i class="fas fa-check me-1"></i>Approve once</button>
-          ${state.project ? `<button type="button" class="btn btn-sm btn-primary always-allow" title="Always allow ${esc(toolName)} in this project without asking again"><i class="fas fa-unlock-keyhole me-1"></i>Always allow (this project)</button>` : ''}
-          <button type="button" class="btn btn-sm btn-outline-danger reject"><i class="fas fa-xmark me-1"></i>Reject</button>
-        </div>`;
-      card.querySelector('.approve').addEventListener('click', () => submitDecision(card, 'approve'));
-      card.querySelector('.reject').addEventListener('click', () => submitDecision(card, 'reject'));
-      card.querySelector('.always-allow')?.addEventListener('click', async () => {
-        if (!state.project) return;
-        card.querySelectorAll('button').forEach((b) => { b.disabled = true; });
-        try {
-          await Chege.api(`/projects/${encodeURIComponent(state.project)}/policies/${encodeURIComponent(toolName)}`, {
-            method: 'PUT',
-            body: { action: 'allow' },
-          });
-          Chege.alertBox(`Always allowed "${toolName}" for project "${state.project}".`, 'success');
-          loadTools();
-          await submitDecision(card, 'approve');
-        } catch (e) {
-          card.querySelectorAll('button').forEach((b) => { b.disabled = false; });
-          Chege.alertBox('Could not save Always allow policy: ' + e.message, 'danger');
-        }
-      });
-      zone.appendChild(card);
+    // Render strictly ONE approval card at a time so popups never collide.
+    const item = state.pending[0];
+    const queueTotal = Math.max(Number(item.queue_total || state.pending.length || 1), 1);
+    const queueIdx = Math.max(Number(item.queue_index || 1), 1);
+    const queueBadge = queueTotal > 1 ? `Approval ${queueIdx} of ${queueTotal}` : 'Action confirmation';
+    const toolName = item.tool_name || item.tool || 'tool';
+    const card = document.createElement('div');
+    card.className = 'approval-card';
+    card.dataset.id = item.id;
+    const argText = JSON.stringify(item.arguments || {}, null, 2);
+    const lineCount = Math.min(12, Math.max(4, argText.split('\n').length + 1));
+    card.innerHTML = `
+      <div class="approval-card-header">
+        <span class="approval-title"><i class="fas fa-shield-halved me-1"></i>Approval required: <code>${esc(toolName)}</code></span>
+        <span class="badge bg-info-subtle text-info-emphasis border border-info-subtle">${esc(queueBadge)}</span>
+      </div>
+      <div class="small text-muted mb-2">Reason: ${esc(item.reason || 'high-risk action')}</div>
+      <textarea class="form-control approval-args-input mb-2" rows="${lineCount}" spellcheck="false">${esc(argText)}</textarea>
+      <div class="d-flex flex-wrap align-items-center gap-2">
+        <button type="button" class="btn btn-sm btn-success approve"><i class="fas fa-check me-1"></i>Approve once</button>
+        ${state.project ? `<button type="button" class="btn btn-sm btn-primary always-allow" title="Always allow ${esc(toolName)} in this project without asking again"><i class="fas fa-unlock-keyhole me-1"></i>Always allow (this project)</button>` : ''}
+        <button type="button" class="btn btn-sm btn-outline-danger reject"><i class="fas fa-xmark me-1"></i>Reject</button>
+      </div>`;
+    card.querySelector('.approve').addEventListener('click', () => submitDecision(card, 'approve'));
+    card.querySelector('.reject').addEventListener('click', () => submitDecision(card, 'reject'));
+    card.querySelector('.always-allow')?.addEventListener('click', async () => {
+      if (!state.project) return;
+      card.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+      try {
+        await Chege.api(`/projects/${encodeURIComponent(state.project)}/policies/${encodeURIComponent(toolName)}`, {
+          method: 'PUT',
+          body: { action: 'allow' },
+        });
+        Chege.alertBox(`Always allowed "${toolName}" for project "${state.project}".`, 'success');
+        loadTools();
+        await submitDecision(card, 'approve');
+      } catch (e) {
+        card.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+        Chege.alertBox('Could not save Always allow policy: ' + e.message, 'danger');
+      }
     });
+    zone.appendChild(card);
   }
 
   function renderAskUser(data) {
@@ -1606,21 +1609,27 @@
   }
 
   async function submitDecision(card, action) {
-    if (!state.runId) return;
+    if (!state.runId || card.dataset.submitting === '1') return;
     let args = {};
     try { args = JSON.parse(card.querySelector('textarea').value || '{}'); }
     catch (e) { Chege.alertBox('Arguments are not valid JSON', 'warning'); return; }
+    card.dataset.submitting = '1';
+    card.querySelectorAll('button').forEach((b) => { b.disabled = true; });
     const payload = {
       approvals: [{ id: card.dataset.id, action: action, arguments: args }],
       model: $('model-select').value || 'qwen2.5-coder:latest'
     };
     try {
       await Chege.api(`/runs/${state.runId}/approvals`, { method: 'POST', body: payload });
-      card.remove();
+      renderApprovals([]);
       setStatus('Running', 'warn');
-      setPhase('Resuming after approval', true);
+      setPhase(action === 'approve' ? 'Executing approved action…' : 'Resuming after rejection…', true);
       openStream(state.lastSeq);
-    } catch (e) { Chege.alertBox(e.message, 'danger'); }
+    } catch (e) {
+      delete card.dataset.submitting;
+      card.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+      Chege.alertBox(e.message, 'danger');
+    }
   }
 
   /* ------------------------------------------------------------------ */
@@ -2105,6 +2114,7 @@
     $('new-project-name').value = '';
     $('new-project-goal').value = '';
     $('new-project-stack').value = '';
+    if ($('new-project-sandbox-image')) $('new-project-sandbox-image').value = '';
     $('new-project-notes').value = '';
     $('project-modal-error').classList.add('d-none');
     new bootstrap.Modal($('project-modal')).show();
@@ -2120,6 +2130,7 @@
       return;
     }
     try {
+      const baseImage = $('new-project-sandbox-image')?.value?.trim() || null;
       const data = await Chege.api('/projects', {
         method: 'POST',
         body: {
@@ -2127,6 +2138,7 @@
           goal: $('new-project-goal').value.trim(),
           stack: $('new-project-stack').value.trim(),
           notes: $('new-project-notes').value.trim(),
+          sandbox_base_image: baseImage,
         }
       });
       bootstrap.Modal.getInstance($('project-modal')).hide();

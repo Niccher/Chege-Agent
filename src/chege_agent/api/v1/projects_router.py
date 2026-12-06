@@ -27,6 +27,10 @@ class CreateProjectRequest(BaseModel):
     goal: str = Field(default="")
     stack: str = Field(default="")
     notes: str = Field(default="")
+    sandbox_base_image: str | None = Field(
+        default=None,
+        description="Optional Docker base image for this project's sandbox (e.g. fedora:41, rockylinux:9, alpine:3.21).",
+    )
 
 
 class UpdateBrainRequest(BaseModel):
@@ -47,6 +51,10 @@ class UpdateProjectSettingsRequest(BaseModel):
     verify_max_retries: int | None = Field(
         default=None,
         description="Maximum auto-verify fix attempts per run (1-3).",
+    )
+    sandbox_base_image: str | None = Field(
+        default=None,
+        description="Optional per-project Docker sandbox base image (empty string resets to default).",
     )
 
 
@@ -95,12 +103,22 @@ def create_project(
                 ):
                     subprocess.run(argv, cwd=work_dir, capture_output=True, check=True)
 
+        initial_settings: dict[str, object] = {}
+        if request.sandbox_base_image and request.sandbox_base_image.strip():
+            from chege_agent.sandbox.docker import validate_base_image_name
+            try:
+                initial_settings["sandbox_base_image"] = validate_base_image_name(request.sandbox_base_image)
+            except ValueError as ve:
+                raise HTTPException(status_code=400, detail=str(ve))
+
+        import json as _json
         project = Project(
             name=request.name.strip(),
             slug=slug,
             brain_goal=request.goal,
             brain_stack=request.stack,
             brain_notes=request.notes,
+            settings_json=_json.dumps(initial_settings) if initial_settings else "{}",
         )
         db.add(project)
         db.commit()
@@ -160,11 +178,29 @@ def delete_project(
         workspace_error = str(exc)
         logger.warning("Project %s deleted but workspace removal failed: %s", project_slug, exc)
 
+    # Best-effort cleanup of the project's Docker sandbox container and derived image.
+    sandbox_cleanup = {"container_removed": False, "image_removed": False}
+    if settings.sandbox_backend == "docker":
+        try:
+            from chege_agent.sandbox.docker import DockerSandbox
+            sbx = DockerSandbox(
+                workspace_root=settings.project_root(project_slug),
+                project_slug=project_slug,
+                image=settings.default_sandbox_image,
+                docker_host=settings.docker_socket_proxy,
+                container_prefix=settings.sandbox_container_prefix,
+                host_workspace_root=settings.host_project_root(project_slug),
+            )
+            sandbox_cleanup = sbx.remove_image(reason=f"Project '{project_slug}' deleted")
+        except Exception as exc:
+            logger.debug("Sandbox cleanup skipped for deleted project %s: %s", project_slug, exc)
+
     response = {
         "status": "deleted",
         "project_slug": project_slug,
         "deleted": stats,
         "workspace_removed": removed_workspace,
+        "sandbox_cleanup": sandbox_cleanup,
     }
     if workspace_error:
         response["workspace_error"] = workspace_error
@@ -310,6 +346,17 @@ def update_project_settings(
         if request.verify_max_retries < 1 or request.verify_max_retries > 3:
             raise HTTPException(status_code=400, detail="verify_max_retries must be between 1 and 3.")
         current["verify_max_retries"] = int(request.verify_max_retries)
+
+    if request.sandbox_base_image is not None:
+        img = request.sandbox_base_image.strip()
+        if not img:
+            current.pop("sandbox_base_image", None)
+        else:
+            from chege_agent.sandbox.docker import validate_base_image_name
+            try:
+                current["sandbox_base_image"] = validate_base_image_name(img)
+            except ValueError as ve:
+                raise HTTPException(status_code=400, detail=str(ve))
 
     project.settings_json = json.dumps(current)
     db.add(project)

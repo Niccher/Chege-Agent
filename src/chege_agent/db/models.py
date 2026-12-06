@@ -160,3 +160,23 @@ class Notification(SQLModel, table=True):
     is_read: bool = Field(default=False, index=True)
     read_at: Optional[datetime] = Field(default=None)
     created_at: datetime = Field(default_factory=utc_now, index=True)
+
+
+class SandboxEvent(SQLModel, table=True):
+    """Persistent audit log of sandbox containers and images spun up, built, or removed."""
+    __tablename__ = "sandbox_events"
+
+    id: str = Field(default_factory=generate_uuid, primary_key=True)
+    project_slug: str = Field(index=True)
+    session_id: Optional[str] = Field(default=None, index=True)
+    run_id: Optional[str] = Field(default=None, index=True)
+    action: str = Field(index=True)  # container.created | container.started | container.removed | container.reaped | image.bootstrapped | image.built | image.removed | sandbox.pruned
+    container_name: str = Field(default="")
+    image_tag: str = Field(default="")
+    base_image: str = Field(default="")
+    manager: Optional[str] = Field(default=None)  # apt | dnf | apk | pip | npm | auto
+    packages_json: Optional[str] = Field(default=None)
+    status: str = Field(default="ok")  # ok | error
+    duration_ms: int = Field(default=0)
+    details: str = Field(default="")
+    created_at: datetime = Field(default_factory=utc_now, index=True)
