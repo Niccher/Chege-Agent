@@ -43,7 +43,6 @@ backup.sql
 # Docs, packaging & repo metadata not needed inside the container image
 docs/
 packaging/
-.github/
 Makefile
 *.spec
 
