@@ -15,7 +15,7 @@
 - **Approvals:** `auto_edit` now uses exact `argv` allowlisting with shell metacharacter rejection; destructive writes remain gated.
 - **Checkpoints:** created automatically at run start; revert preserves dirty work in a safety stash.
 - **Database:** SQLite remains the default; Postgres is opt-in via `bash scripts/deploy.sh --with-postgres` as an internal container with no published host port.
-- **Sandbox:** implemented the real Docker SDK path through `tcp://docker-socket-proxy:2375` with `sandbox/Dockerfile`. There is no silent local fallback; `--local-sandbox` is explicit no-isolation mode.
+- **Sandbox:** implemented the real Docker SDK path through `tcp://docker-socket-proxy:2375` with `docker/sandbox.Dockerfile`. There is no silent local fallback; `--local-sandbox` is explicit no-isolation mode.
 - **Deployment:** `scripts/deploy.sh` follows the staged pattern of DocTune's script without auth, port 80, `chmod 777`, auto-stash/git pull or ML build bloat. The isolated path (`--isolated`) binds only `127.0.0.1:8001` and never touches unrelated containers.
 - **Follow-up scope (shipped):** Phase 4C (section 3) recorded the audited work for settings tooltips/provider config, tool governance, tree file browsing, and run visibility. All of it is now **shipped and verified** (see 4C.8). Section 8 is the doc/landing-page update matrix that has been applied to match the shipped behavior.
 

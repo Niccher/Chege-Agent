@@ -1,12 +1,12 @@
 # Configuration Reference
 
-All settings in Chege Agent are configured via environment variables prefixed with `CHEGE_` or via a `.env` file in the workspace root. Runtime defaults can also be changed from the **Settings console** at [`/settings`](http://127.0.0.1:8001/settings) without editing files.
+All settings in Chege Agent are configured via environment variables prefixed with `CHEGE_` or via a `.env` file in the workspace root. Runtime defaults can also be changed from the **Settings console** at [`/settings`](http://127.0.0.1:8000/settings) without editing files.
 
 ---
 
 ## Settings console and persisted defaults
 
-The Settings console at [`/settings`](http://127.0.0.1:8001/settings) is a single page for the values operators most often change. Every control has a plain-language tooltip — hover over a label to read what it does (25 tooltips in total). Changes are sent to the versioned API:
+The Settings console at [`/settings`](http://127.0.0.1:8000/settings) is a single page for the values operators most often change. Every control has a plain-language tooltip — hover over a label to read what it does. Changes are sent to the versioned API:
 
 | Action | Endpoint | Persistence |
 |---|---|---|
@@ -89,7 +89,7 @@ Keep these in mind when a thread gets long; see [Troubleshooting](troubleshootin
 
 ## Model manager
 
-The [Models page](http://127.0.0.1:8001/models) manages local models through `/api/v1/models/*`:
+The [Models page](http://127.0.0.1:8000/models) manages local models through `/api/v1/models/*`:
 
 | Action | Endpoint | Notes |
 |---|---|---|
@@ -105,7 +105,7 @@ GGUF files are stored in `.llamacpp/models` on the host. `scripts/modelctl.py` i
 
 The Models page labels each installed model with **Tools**, **Vision/OCR**, **No tools** or **Unknown**. Ollama capabilities come from Ollama's own `/api/show` capabilities list. For llama.cpp, the active model's chat template is inspected for tool-call support; inactive files and non-Ollama models use filename heuristics. Selecting a model on the Models page also switches `default_provider`, so the Playground uses it on the next run.
 
-The [Tools page](http://127.0.0.1:8001/tools#activity) also keeps a persistent **Recent tool activity** table, showing the timestamp, project/thread, tool, action summary (for example “Wrote file src/main.cpp” or “Ran command …”), status and result preview for every executed tool call.
+The [Tools page](http://127.0.0.1:8000/tools#activity) also keeps a persistent **Recent tool activity** table, showing the timestamp, project/thread, tool, action summary (for example “Wrote file src/main.cpp” or “Ran command …”), status and result preview for every executed tool call.
 
 ---
 
@@ -114,15 +114,15 @@ The [Tools page](http://127.0.0.1:8001/tools#activity) also keeps a persistent *
 | Variable | Type | Default | Required | Purpose |
 |---|---|---|---|---|
 | `CHEGE_HOST` | string | `127.0.0.1` | No | Loopback binding for the FastAPI server (use `0.0.0.0` inside containers); the app has no login. |
-| `CHEGE_PORT` | integer | `8001` | No | Port on which the FastAPI application listens (canonical local URL is `http://127.0.0.1:8001/`). |
-| `CHEGE_DATA_DIR` | path | `./data` | No | Directory for the SQLite database (`chege.db`) and checkpoints. |
-| `CHEGE_WORKDIR` | path | `./workdir` | No | Root directory where project workspaces are created and sandboxed. |
-| `CHEGE_LOGS_DIR` | path | `./logs` | No | Output directory for structured logs and step artifacts. |
+| `CHEGE_PORT` | integer | `8000` | No | Port on which the FastAPI application listens (canonical local URL is `http://127.0.0.1:8000/`). |
+| `CHEGE_DATA_DIR` | path | `./var/data` | No | Directory for the SQLite database (`chege.db`), `settings.json`, and `mcp_servers.json`. |
+| `CHEGE_WORKDIR` | path | `./var/workdir` | No | Root directory where project workspaces are created and sandboxed. |
+| `CHEGE_LOGS_DIR` | path | `./var/logs` | No | Output directory for structured logs and step artifacts. |
 | `CHEGE_DATABASE_URL` | string | empty | No | Empty = embedded SQLite at `${CHEGE_DATA_DIR}/chege.db`; a `postgresql+psycopg://…` DSN selects Postgres. The password is masked in `/settings`. |
 | `POSTGRES_DB` | string | `chege` | No | Internal Postgres database name (only with `--with-postgres`). |
 | `POSTGRES_USER` | string | `chege` | No | Internal Postgres database role. |
 | `POSTGRES_PASSWORD` | string | generated | No | Internal Postgres password, written to `.env` by deploy.sh; port 5432 is never published. |
-| `CHEGE_CORS_ORIGINS` | list | `["http://localhost:8001", ...]` | No | Whitelist of origins permitted to make cross-origin requests. |
+| `CHEGE_CORS_ORIGINS` | list | `["http://localhost:8000", ...]` | No | Whitelist of origins permitted to make cross-origin requests. |
 | `CHEGE_SANDBOX_BACKEND`| string | `docker` | No | `docker` = isolated per-project container via the proxy; `local` = explicit no-isolation execution. Read-only in the Settings console. Docker mode fails loudly if the proxy is unavailable; it never falls back silently. |
 | `CHEGE_DOCKER_SOCKET_PROXY` | string | `tcp://docker-socket-proxy:2375` | No | URI of the Docker API proxy when `sandbox_backend=docker`. |
 | `CHEGE_DEFAULT_SANDBOX_IMAGE` | string | `chege-agent-sandbox-polyglot:latest` | No | Base Docker image used for spawned workspace containers. |
@@ -147,7 +147,7 @@ When running in containerized environments:
 
 ```yaml
 volumes:
-  - ./data:/app/data       # SQLite DB and credentials
-  - ./workdir:/app/workdir # Isolated project code repositories
-  - ./logs:/app/logs       # Structured agent logs
+  - ./var/data:/app/data       # SQLite DB and credentials
+  - ./var/workdir:/app/workdir # Isolated project code repositories
+  - ./var/logs:/app/logs       # Structured agent logs
 ```

@@ -2,7 +2,7 @@
 
 Chege Agent executes code and runs automated tools on behalf of a single local operator. Security isolation is therefore a foundational requirement.
 
-**Deployment assumption:** Chege Agent is a single-user, local-only service bound to `CHEGE_HOST=127.0.0.1` (canonical URL **http://127.0.0.1:8001/**) with no in-app authentication by design. It must not be exposed directly to untrusted networks. Network-level access control (firewall, SSH tunnel) is the operator's responsibility. All REST is under `/api/v1/*`.
+**Deployment assumption:** Chege Agent is a single-user, local-only service bound to `CHEGE_HOST=127.0.0.1` (canonical URL **http://127.0.0.1:8000/**) with no in-app authentication by design. It must not be exposed directly to untrusted networks. Network-level access control (firewall, SSH tunnel) is the operator's responsibility. All REST is under `/api/v1/*`.
 
 ---
 
@@ -10,7 +10,7 @@ Chege Agent executes code and runs automated tools on behalf of a single local o
 
 | Threat | Target | Vector | Mitigation in Chege Agent |
 |---|---|---|---|
-| **Spoofing** | Loopback API boundary | Untrusted process on the host reaching local runs or project files. | Out of scope for the app: loopback binding (`CHEGE_HOST=127.0.0.1`, http://127.0.0.1:8001/) plus OS firewall / SSH tunnel. No in-app authentication by design. |
+| **Spoofing** | Loopback API boundary | Untrusted process on the host reaching local runs or project files. | Out of scope for the app: loopback binding (`CHEGE_HOST=127.0.0.1`, http://127.0.0.1:8000/) plus OS firewall / SSH tunnel. No in-app authentication by design. |
 | **Tampering** | Host Filesystem | Agent or malicious prompt escaping workspace to modify host files (`../../etc/passwd`). | Strict path canonicalization (`resolve_in`) verifying that target paths resolve within `/app/workdir/{project_slug}`; symlinks are shown but never traversed by the files tree. |
 | **Repudiation** | Tool Execution | Untracked file alterations or destructive shell commands. | Every tool call is recorded in the `tool_calls` table and committed to the workspace Git repository (`git_commit`). |
 | **Information Disclosure** | Host Network / Docker API | Prompt injection requesting container or Docker host credentials. | Unprivileged `tecnativa/docker-socket-proxy` blocks access to sensitive Docker API endpoints (`NETWORKS=0`, `VOLUMES=0`). |
@@ -24,8 +24,8 @@ Chege Agent executes code and runs automated tools on behalf of a single local o
 
 ## 2. Loopback / no-auth boundary
 
-- The canonical local URL is http://127.0.0.1:8001/; the service binds to `127.0.0.1` and has no in-app authentication. Network-level access control (firewall, SSH tunnel) is the operator's responsibility.
-- REST is `/api/v1/*` only. Health endpoints are `/healthz` and `/readyz`; Swagger UI is `/docs` and OpenAPI JSON is at `/api/v1/openapi.json`. Static pages are `/`, `/app`, `/guide`, `/setup`, `/api`, `/security`, `/status`, `/models`, `/tools`, `/settings`.
+- The canonical local URL is http://127.0.0.1:8000/; the service binds to `127.0.0.1` and has no in-app authentication. Network-level access control (firewall, SSH tunnel) is the operator's responsibility.
+- REST is `/api/v1/*` only. Health endpoints are `/healthz` and `/readyz`; Swagger UI is `/docs` and OpenAPI JSON is at `/api/v1/openapi.json`. Static pages are `/`, `/app`, `/guide`, `/setup`, `/api`, `/security`, `/status`, `/models`, `/tools`, `/notifications`, `/settings`.
 - Approvals default to `auto_edit` (`ask_all` and `full_auto` are selectable per run, but never bypass tool governance), with automatic checkpoints before every run.
 - Deploy only with `bash scripts/deploy.sh --isolated`, which recreates only `chege-agent-local-web` and never touches unrelated containers.
 
@@ -33,7 +33,7 @@ Chege Agent executes code and runs automated tools on behalf of a single local o
 
 ## 3. Tool governance details
 
-- All 20 tools carry trusted server-side metadata: `name`, `description` (technical, sent to the model), `purpose` (plain-language, shown in the UI), `risk` (`read`/`write`/`exec`/`network`), `enabled`, and `grant_mode`. UI descriptions never come from model output.
+- All **26 built-in tools** (plus dynamic MCP tools) carry trusted server-side metadata: `name`, `description` (technical, sent to the model), `purpose` (plain-language, shown in the UI), `risk` (`read`/`write`/`exec`/`network`), `enabled`, and `grant_mode`. UI descriptions never come from model output.
 - `tool_settings` persists per-tool `enabled` and `grant_mode`; `tool_grants` records `prompt_once` grants for audit and enforcement. `ApprovalPolicy` remains unused.
 - Disabling a tool removes it from the model-facing schemas and blocks it at execution; the execution guard is mandatory and cannot be bypassed by a text-protocol tool-call injection. Reducing enabled tools also reduces per-step schema tokens.
 - Tool descriptions shown in the UI come from trusted server-side metadata, never model output.

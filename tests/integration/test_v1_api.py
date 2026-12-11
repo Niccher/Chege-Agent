@@ -5,7 +5,12 @@ from chege_agent.main import create_app
 
 
 @pytest.fixture
-def app():
+def app(tmp_path, monkeypatch):
+    """Isolate settings persistence so integration tests never mutate host var/data/."""
+    settings = get_settings()
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(settings, "data_dir", data_dir)
     return create_app()
 
 

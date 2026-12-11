@@ -45,7 +45,7 @@ When running outside Docker, instruct Chege Agent to use the local process sandb
 Create a `.env` file:
 ```ini
 CHEGE_HOST=127.0.0.1
-CHEGE_PORT=8001
+CHEGE_PORT=8000
 CHEGE_SANDBOX_BACKEND=local
 CHEGE_OLLAMA_URL=http://127.0.0.1:11434
 ```
@@ -57,16 +57,16 @@ CHEGE_OLLAMA_URL=http://127.0.0.1:11434
 Start Uvicorn with auto-reload:
 
 ```bash
-uvicorn chege_agent.main:app --host 127.0.0.1 --port 8001 --reload
+uvicorn chege_agent.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-The server will automatically reload when files in `src/chege_agent/` or `webui/` are modified.
+The server will automatically reload when files in `src/chege_agent/` (including `src/chege_agent/webui/`) are modified.
 
 Visit:
-- Web UI: [http://127.0.0.1:8001/](http://127.0.0.1:8001/)
-- OpenAPI Documentation: [http://127.0.0.1:8001/docs](http://127.0.0.1:8001/docs)
+- Web UI: [http://127.0.0.1:8000/](http://127.0.0.1:8000/)
+- OpenAPI Documentation: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
 
-The canonical local URL for this build is **http://127.0.0.1:8001/**; all examples use port `8001`. Keep `CHEGE_HOST=127.0.0.1` — the service is single-user and local-only with no authentication.
+The canonical local URL for this build is **http://127.0.0.1:8000/** (configurable via `CHEGE_PORT`). Keep `CHEGE_HOST=127.0.0.1` — the service is single-user and local-only with no authentication.
 
 ---
 
@@ -78,7 +78,7 @@ From the repository root, run the full suite with the project's virtualenv inter
 ./py-env/bin/python -m pytest -q
 ```
 
-This currently reports **40 passed, 2 warnings**. Running `pytest tests/unit -v` or `pytest tests/integration -v` against the active environment is also supported; see [Testing](testing.md).
+This currently reports **138 passed**. Running `pytest tests/unit -v` or `pytest tests/integration -v` against the active environment is also supported; see [Testing](testing.md).
 
 ---
 
@@ -90,7 +90,7 @@ A native Uvicorn process is convenient for iteration, but final local verificati
 bash scripts/deploy.sh --isolated
 ```
 
-It recreates **only** `chege-agent-local-web` and never touches unrelated containers, and serves the app at **http://127.0.0.1:8001/**. Quick health checks: `/healthz`, `/readyz`, `/docs` and `/api/v1/openapi.json`. Useful shipped pages include `/app`, `/tools`, `/settings` and `/models`.
+It recreates **only** `chege-agent-local-web` and never touches unrelated containers, and serves the app at **http://127.0.0.1:8000/**. Quick health checks: `/healthz`, `/readyz`, `/docs` and `/api/v1/openapi.json`. Useful shipped pages include `/app`, `/tools`, `/notifications`, `/settings` and `/models`.
 
 ---
 
@@ -105,4 +105,4 @@ Two separate knobs control context size:
 bash scripts/llamacpp.sh restart
 ```
 
-The server then listens with `ctx=8192, ngl=0`. If a long history still exceeds the budget, start a new thread (or fork from a safe message) to shorten it. Reducing the number of enabled tools on `/tools` also lowers per-step schema tokens (the full 20-tool set is about 1.9k tokens).
+The server then listens with `ctx=8192, ngl=0`. If a long history still exceeds the budget, start a new thread (or fork from a safe message) to shorten it. Reducing the number of enabled tools on `/tools` also lowers per-step schema tokens across the 26 built-in tools.

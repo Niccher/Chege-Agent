@@ -154,9 +154,15 @@ def test_parse_text_tool_calls_standalone_json_fallback(tmp_path: Path):
     unknown = '{"name": "nonexistent_tool", "arguments": {"x": 1}}'
     assert rm._parse_text_tool_calls(unknown) == []
 
-    # Normal prose containing JSON is NOT executed
-    prose = 'Here is an example:\n{"name": "write_file", "arguments": {"path": "a.c", "content": ""}}'
-    assert rm._parse_text_tool_calls(prose) == []
+    # Leading prose before a valid registered tool-call JSON is recovered (local model fallback)
+    leading_prose = 'I will create the file now:\n{"name": "write_file", "arguments": {"path": "a.c", "content": ""}}'
+    recovered = rm._parse_text_tool_calls(leading_prose)
+    assert len(recovered) == 1
+    assert recovered[0]["function"]["name"] == "write_file"
+
+    # Normal prose containing non-tool JSON (extra keys or missing arguments) is NOT executed
+    prose_non_tool = 'Here is an example:\n{"name": "write_file", "extra": 123, "arguments": {"path": "a.c"}}'
+    assert rm._parse_text_tool_calls(prose_non_tool) == []
 
 
 def test_context_builder_skips_empty_failure_only_assistant_messages(tmp_path: Path):

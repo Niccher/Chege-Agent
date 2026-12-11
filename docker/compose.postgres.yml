@@ -1,5 +1,5 @@
 # Optional Postgres overlay. Use together with docker-compose.yml:
-#   docker compose -f docker-compose.yml -f docker-compose.postgres.yml up -d --build
+#   docker compose -f docker-compose.yml -f docker/compose.postgres.yml up -d --build
 # Or simply: bash scripts/deploy.sh --with-postgres
 #
 # Postgres is internal to the chege-net network. No host port is published.

@@ -8,18 +8,18 @@ This guide covers deploying and operating Chege Agent. The app is single-user an
 
 ```bash
 git clone https://github.com/Niccher/Chege-Agent.git
-cd "Chege Agent"
+cd Chege-Agent
 bash scripts/deploy.sh --isolated
 ```
 
-`--isolated` is the supported deploy command. It checks Docker/Compose, syncs `.env`, validates Compose files, builds the app + sandbox images, starts the stack bound to `127.0.0.1:8001`, waits for `/healthz`, and prints URLs and SSH-tunnel instructions. It sets `COMPOSE_PROJECT_NAME=chege-agent-local`, so the services are `chege-agent-local-web` and `chege-agent-local-docker-proxy` on the private `chege-agent-local_chege-net` network.
+`--isolated` is the supported deploy command. It checks Docker/Compose, syncs `.env`, validates Compose files, builds the app + sandbox images, starts the stack bound to `127.0.0.1:8000` (configurable via `CHEGE_PORT`), waits for `/healthz`, and prints URLs and SSH-tunnel instructions. It sets `COMPOSE_PROJECT_NAME=chege-agent-local`, so the services are `chege-agent-local-web` and `chege-agent-local-docker-proxy` on the private `chege-agent-local_chege-net` network.
 
 **Isolation guarantee:** an isolated deploy recreates **only** `chege-agent-local-web`. It never passes `--remove-orphans`, so unrelated containers are never stopped, recreated, or removed. All `--with-*` flags still work.
 
 Useful flags and subcommands (add `--isolated` when deploying):
 
 ```bash
-bash scripts/deploy.sh --isolated                    # canonical deploy (127.0.0.1:8001)
+bash scripts/deploy.sh --isolated                    # canonical deploy (127.0.0.1:8000)
 bash scripts/deploy.sh --isolated --with-postgres    # internal Postgres, no host port
 bash scripts/deploy.sh --isolated --with-ollama      # switch provider to host Ollama on :11434
 bash scripts/deploy.sh --isolated --local-sandbox    # explicit no-isolation execution
@@ -37,14 +37,14 @@ llama.cpp is the default provider and is started automatically from official pre
 ## 2. Verify health
 
 ```bash
-curl -i http://127.0.0.1:8001/healthz
-# {"status":"ok","version":"0.2.0"}
+curl -i http://127.0.0.1:8000/healthz
+# {"status":"ok","version":"0.3.1",...}
 
-curl -i http://127.0.0.1:8001/readyz
+curl -i http://127.0.0.1:8000/readyz
 # {"status":"ready"}
 ```
 
-Expected Compose services in the isolated project: `chege-agent-local-web` and `chege-agent-local-docker-proxy` (plus `chege-agent-local-postgres` when `--with-postgres` is used). The canonical local URL is `http://127.0.0.1:8001/`; Swagger UI is at `/docs` and the OpenAPI JSON at `/api/v1/openapi.json`.
+Expected Compose services in the isolated project: `chege-agent-local-web` and `chege-agent-local-docker-proxy` (plus `chege-agent-local-postgres` when `--with-postgres` is used). The canonical local URL is `http://127.0.0.1:8000/`; Swagger UI is at `/docs` and the OpenAPI JSON at `/api/v1/openapi.json`.
 
 ---
 
@@ -52,27 +52,28 @@ Expected Compose services in the isolated project: `chege-agent-local-web` and `
 
 | URL | Purpose |
 |---|---|
-| `http://127.0.0.1:8001/` | Landing page (start here) |
-| `http://127.0.0.1:8001/app` | Playground: chat, streaming, approvals, files/diff, run activity |
-| `http://127.0.0.1:8001/tools` | Tool governance: enable/disable tools and grants |
-| `http://127.0.0.1:8001/settings` | Runtime settings and saved defaults (see [configuration.md](configuration.md)) |
-| `http://127.0.0.1:8001/models` | Local model manager (GGUF and Ollama) |
-| `http://127.0.0.1:8001/guide` | How it works |
-| `http://127.0.0.1:8001/setup` | Configuration reference |
-| `http://127.0.0.1:8001/api` | v1 API reference |
-| `http://127.0.0.1:8001/security` | Safety model |
-| `http://127.0.0.1:8001/status` | Live health/provider/tool status |
-| `http://127.0.0.1:8001/docs` | Swagger UI |
+| `http://127.0.0.1:8000/` | Landing page (start here) |
+| `http://127.0.0.1:8000/app` | Playground: chat, streaming, approvals, files/diff, run activity |
+| `http://127.0.0.1:8000/tools` | Tool governance & MCP servers: enable/disable tools and grants |
+| `http://127.0.0.1:8000/notifications` | Alerts: persistent SQLite notification center |
+| `http://127.0.0.1:8000/settings` | Runtime settings and saved defaults (see [configuration.md](configuration.md)) |
+| `http://127.0.0.1:8000/models` | Local model manager (GGUF and Ollama) |
+| `http://127.0.0.1:8000/guide` | How it works |
+| `http://127.0.0.1:8000/setup` | Configuration reference |
+| `http://127.0.0.1:8000/api` | v1 API reference |
+| `http://127.0.0.1:8000/security` | Safety model |
+| `http://127.0.0.1:8000/status` | Live health/provider/tool/sandbox status |
+| `http://127.0.0.1:8000/docs` | Swagger UI |
 
 The UI is AdminLTE 4 with locally vendored assets, so it does not need CDN access.
 
 ### Settings help and provider panels
 
-The [Settings page](http://127.0.0.1:8001/settings) puts a plain-language tooltip on every control (25 in total) — hover over a label for help. Provider panels switch between `llama_cpp` (llama.cpp), `ollama` (Ollama), and `openai` (OpenAI-compatible) according to `default_provider`; only the selected runner's settings are used, though the playground can override the provider for a single run. See [configuration.md](configuration.md) for every field and its default, and for which llama-server knobs need `bash scripts/llamacpp.sh restart`.
+The [Settings page](http://127.0.0.1:8000/settings) puts a plain-language tooltip on every control — hover over a label for help. Provider panels switch between `llama_cpp` (llama.cpp), `ollama` (Ollama), and 11 named cloud providers according to `default_provider`; only the selected runner's settings are used, though the playground can override the provider for a single run. See [configuration.md](configuration.md) for every field and its default, and for which llama-server knobs need `bash scripts/llamacpp.sh restart`.
 
 ### Tool governance
 
-The [Tools page](http://127.0.0.1:8001/tools) is linked from the shared navigation and landing pages. `GET /api/v1/tools` lists all 20 tools with a technical `description` (sent to the model) and a plain-language `purpose` (shown in the UI), plus `risk`, `enabled`, and `grant_mode`. All tools start `enabled=true` with `grant_mode=none`.
+The [Tools page](http://127.0.0.1:8000/tools) is linked from the shared navigation and landing pages. `GET /api/v1/tools` lists all **26 built-in tools** (plus dynamic MCP tools) with a technical `description` (sent to the model) and a plain-language `purpose` (shown in the UI), plus `risk`, `enabled`, and `grant_mode`. All tools start `enabled=true` with `grant_mode=none`.
 
 - Search by name or description and filter by risk category (Read / Write / Exec); the page shows an enabled count and summary.
 - `PATCH /api/v1/tools/{tool_name}` toggles `enabled` or sets `grant_mode` (`none` or `prompt_once`); changes persist in the `tool_settings` table. A `prompt_once` grant is requested once per run and recorded in `tool_grants`.
@@ -110,20 +111,20 @@ bash scripts/deploy.sh logs -f chege-agent-local-web  # follow app logs
 
 Persistent host directories:
 
-- `./data` — SQLite database (`chege.db`) and application state.
-- `./workdir` — per-project Git workspaces.
-- `./logs` — structured logs.
+- `./var/data` — SQLite database (`chege.db`) and application state (`settings.json`, `mcp_servers.json`).
+- `./var/workdir` — per-project Git workspaces.
+- `./var/logs` — structured logs.
 
-Backups: stop the stack and copy `./data` for SQLite; for Postgres use
+Backups: stop the stack and copy `./var/data` for SQLite; for Postgres use
 `docker compose -f docker-compose.yml -f docker/compose.postgres.yml exec postgres pg_dump -U chege chege > backup.sql`.
 
 ---
 
 ## 5. Remote access
 
-Do not expose port 8001 publicly. The app has no login; keep the loopback bind (`CHEGE_HOST=127.0.0.1`) and use an SSH tunnel:
+Do not expose port `8000` publicly. The app has no login; keep the loopback bind (`CHEGE_HOST=127.0.0.1`) and use an SSH tunnel:
 
 ```bash
-ssh -N -L 8001:127.0.0.1:8001 user@your-machine
-# then open http://127.0.0.1:8001/ locally
+ssh -N -L 8000:127.0.0.1:8000 user@your-machine
+# then open http://127.0.0.1:8000/ locally
 ```

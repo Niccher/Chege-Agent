@@ -8,14 +8,17 @@ This document details how the Web UI, FastAPI backend, LLM providers, and backgr
 
 | Source | Destination | Transport | Credential | Default Endpoint | Notes |
 |---|---|---|---|---|---|
-| **Web UI** | FastAPI API | HTTP REST | None (local-only) | `http://127.0.0.1:8001/api/v1` | JSON request/response models; `/api/v1/*` only, no legacy aliases |
-| **Web UI** | FastAPI SSE | HTTP EventSource | None (local-only) | `http://127.0.0.1:8001/api/v1/runs/{id}/events` | Real-time delta, `run.phase`, tool, and terminal events |
+| **Web UI** | FastAPI API | HTTP REST | None (local-only) | `http://127.0.0.1:8000/api/v1` | JSON request/response models; `/api/v1/*` only, no legacy aliases |
+| **Web UI** | FastAPI SSE | HTTP EventSource | None (local-only) | `http://127.0.0.1:8000/api/v1/runs/{id}/events` | Real-time delta, `run.phase`, tool, and terminal events |
 | **FastAPI** | llama.cpp (`llama_cpp`) | HTTP REST | None (Internal network) | `http://host.docker.internal:8080/v1` | Chat completions with tool calling |
-| **FastAPI** | Ollama (`ollama`) | HTTP REST | None (Internal network) | `http://host.docker.internal:11434` | Chat completions with tool calling |
-| **FastAPI** | OpenAI-compatible (`openai`) | HTTPS REST | Provider API key | `https://api.openai.com/v1` | OpenAI-compatible completion endpoint; key masked in settings |
-| **FastAPI** | Docker Proxy | HTTP REST | None (Private network) | `tcp://docker-socket-proxy:2375` | Container lifecycle and exec API |
+| **FastAPI** | Model Controller (`modelctl.py`) | HTTP REST | None (Loopback + Docker bridge) | `http://host.docker.internal:8081` | GGUF download progress and `llama-server` model switching |
+| **FastAPI** | Ollama (`ollama`) | HTTP REST | None (Internal network) | `http://host.docker.internal:11434` | Chat completions, vision, and model pull/show |
+| **FastAPI** | 11 Cloud LLM Providers | HTTPS REST | Per-provider API key | `https://api.openai.com/v1` (etc.) | OpenAI, DeepSeek, Gemini, Anthropic, Grok, Mistral, Groq, OpenRouter, Together, Perplexity, Custom; keys masked in settings |
+| **FastAPI** | External MCP Servers | `stdio` / `sse` / `streamable_http` | Optional headers/env | Configured in `/tools` (`var/data/mcp_servers.json`) | Dynamic `mcp__<server>__<tool>` discovery and execution |
+| **FastAPI** | Docker Proxy | HTTP REST | None (Private network) | `tcp://docker-socket-proxy:2375` | Container lifecycle and exec API for per-project sandboxes |
+| **FastAPI** | PostgreSQL 16 *(optional)* | TCP (`psycopg`) | `POSTGRES_PASSWORD` | `postgres:5432` (internal `chege-net`) | Enabled via `--with-postgres`; no host port published |
 
-Canonical access is `http://127.0.0.1:8001/`. The isolated deployment maps host 8001 to the application's internal container port 8000. The service is single-user and loopback-bound, with no authentication, users, or tenants.
+Canonical access is `http://127.0.0.1:8000/` (configurable via `CHEGE_PORT`). The service is single-user and loopback-bound, with no authentication, users, or tenants.
 
 ---
 

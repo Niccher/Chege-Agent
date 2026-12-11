@@ -1,6 +1,8 @@
 # Architecture Overview
 
-Chege Agent is an autonomous, self-hosted AI pair programmer designed to operate with local or remote LLMs while enforcing strict security boundaries around workspace execution. It is single-user and local-only: the service binds to the loopback interface and has no authentication, users, or tenants. The canonical URL is `http://127.0.0.1:8001/`.
+Chege Agent is an autonomous, self-hosted AI pair programmer designed to operate with local or remote LLMs while enforcing strict security boundaries around workspace execution. It is single-user and local-only: the service binds to the loopback interface and has no authentication, users, or tenants. The canonical local URL is `http://127.0.0.1:8000/` (configurable via `CHEGE_PORT`).
+
+This is a **self-contained, single-repository full-stack system** (no separate sibling repos are required). It starts lightweight on SQLite + local GGUF and scales cleanly to PostgreSQL 16 (`--with-postgres`), 11 cloud frontier LLM providers, per-project isolated Docker sandboxes, and external MCP servers.
 
 ---
 
@@ -9,50 +11,59 @@ Chege Agent is an autonomous, self-hosted AI pair programmer designed to operate
 ```mermaid
 flowchart TB
     subgraph Clients ["Client Layer"]
-        Browser["Web Browser (WebUI)\nHTML5 / Bootstrap 5 / Vanilla JS"]
+        Browser["Web Browser (WebUI)\nAdminLTE 4 / Bootstrap 5.3 / Vanilla JS"]
     end
 
-    subgraph Host ["Host / Docker Compose Network (chege-net)"]
+    subgraph Host ["Docker Compose Network (chege-net)"]
         subgraph Proxy ["Security Boundary"]
-            DSP["chege-agent-docker-proxy\n(tecnativa/docker-socket-proxy)\nRead-only socket proxy"]
+            DSP["chege-agent-docker-proxy\n(tecnativa/docker-socket-proxy)\nNETWORKS=0, VOLUMES=0"]
         end
 
-        subgraph CoreApp ["Core Application (chege-agent-local-web)"]
-            FastAPI["FastAPI ASGI Server (Python 3.12)\nUvicorn container :8000 (host :8001)"]
-            AgentLoop["RunManager & LoopGuard\nMulti-step Iteration\nUnified Context Budget"]
-            ToolRegistry["Tool Registry\nFile, Exec, Git, Search Tools"]
-            Governance["Tool Governance\n/schema filtering + execution guards\nper-run grants"]
+        subgraph CoreApp ["Core Application (chege-agent-web / chege-agent-local-web)"]
+            FastAPI["FastAPI ASGI Server (Python 3.12)\nUvicorn :8000 (host 127.0.0.1:8000)"]
+            AgentLoop["RunManager, LoopGuard & ThinkingLoopGuard\nAuto-Compaction, Auto-Verify, Subagent"]
+            ToolRegistry["Tool Registry\n26 Built-in Tools + Dynamic MCP Tools"]
+            Governance["Tool Governance\nSchema filtering + execution guards\nPer-run grants & project policies"]
             EventBus["EventManager\nDB-derived per-run sequence\nrun.phase + Activity SSE"]
         end
 
         subgraph Storage ["Persistent State"]
-            SQLite[("SQLite DB (chege.db)\nProjects, Sessions, Runs, ToolCalls\nToolSettings, ToolGrants, Events")]
-            Workdir[("Workspace Root (/app/workdir/)\nProject Git Repositories")]
+            DB[("SQLite WAL (./var/data/chege.db)\nor Optional PostgreSQL 16 (--with-postgres)")]
+            Workdir[("Workspace Root (/app/workdir/)\nPer-Project Git Repositories")]
         end
     end
 
-    subgraph LLM ["Inference Providers"]
-        LlamaCPP["llama.cpp (llama_cpp)\n(host.docker.internal:8080/v1)"]
-        Ollama["Ollama (ollama)\n(host.docker.internal:11434)"]
-        OpenAI["OpenAI-compatible (openai)\n(api.openai.com/v1)"]
+    subgraph Sandboxes ["Per-Project Sandboxes (--network none)"]
+        Sbx["chege-agent-sandbox-&lt;slug&gt;\nDebian / Fedora / Rocky / Alpine\nUID 10001, RO rootfs"]
+    end
+
+    subgraph LLM ["Inference, Model Control & MCP"]
+        LlamaCPP["llama.cpp (llama_cpp)\nhost.docker.internal:8080/v1"]
+        ModelCtl["scripts/modelctl.py\nhost.docker.internal:8081"]
+        Ollama["Ollama (ollama)\nhost.docker.internal:11434"]
+        Cloud["11 Cloud Frontier Providers\n(OpenAI, DeepSeek, Gemini, Anthropic, ...)"]
+        MCP["External MCP Servers\n(stdio / sse / streamable_http)"]
     end
 
     Browser -->|HTTP REST & SSE| FastAPI
     FastAPI --> EventBus
-    FastAPI --> SQLite
+    FastAPI --> DB
     FastAPI --> AgentLoop
     AgentLoop -->|Unified context budget| ToolRegistry
     ToolRegistry --> Governance
-    Governance --> SQLite
+    Governance --> DB
     AgentLoop -->|Inference Queries| LlamaCPP
+    FastAPI -->|GGUF download & switch| ModelCtl
     AgentLoop -->|Inference Queries| Ollama
-    AgentLoop -->|Inference Queries| OpenAI
+    AgentLoop -->|HTTPS + API key| Cloud
+    ToolRegistry -->|Dynamic mcp__* calls| MCP
     ToolRegistry -->|Safe Path Operations| Workdir
     ToolRegistry -->|Containerized Exec| DSP
-    DSP -.->|Restricted Docker API| Workdir
+    DSP -->|Spawn & exec| Sbx
+    Sbx -.->|Bind mount| Workdir
 ```
 
-Only `chege-agent-local-web` is recreated by `bash scripts/deploy.sh --isolated`; the host mapping is 8001 → container 8000. All REST routes are `/api/v1/*` and there is no authentication layer.
+Only `chege-agent-local-web` is recreated by `bash scripts/deploy.sh --isolated`; the default host mapping is `127.0.0.1:8000` → container `8000` (configurable via `CHEGE_PORT`). All REST routes are `/api/v1/*` and there is no authentication layer.
 
 ---
 
@@ -60,15 +71,15 @@ Only `chege-agent-local-web` is recreated by `bash scripts/deploy.sh --isolated`
 
 | Component | Directory | Runtime / Tech | Purpose |
 |---|---|---|---|
-| **API Routers** | `src/chege_agent/api/` | FastAPI / Pydantic | Exposes `/api/v1/*` REST endpoints for projects, sessions (including fork and todos), runs, files (including the nested `/files/tree` browser), tools, settings, and providers. |
-| **Agent Engine** | `src/chege_agent/agent/` | Python 3.12 | Orchestrates prompt assembly, loop guards, step checkpoints, and a unified context budget: `default_context_window` reserves tool-schema tokens and a completion allowance before building history. |
-| **Tool Registry** | `src/chege_agent/tools/` | Python 3.12 | Implements atomic file operations, bash command execution, git tracking, and file search; disabled tools are blocked here at execution time. |
+| **API Routers** | `src/chege_agent/api/v1/` | FastAPI / Pydantic | Exposes `/api/v1/*` REST endpoints for projects, sessions (including fork and todos), runs, files (tree & preview inspector), tools, MCP servers, notifications, sandboxes, settings, models, and providers. |
+| **Agent Engine** | `src/chege_agent/agent/` | Python 3.12 | Orchestrates prompt assembly, `LoopGuard` / `ThinkingLoopGuard`, Auto-Compaction, Auto-Verify, step checkpoints, and a unified context budget. |
+| **Tool Registry** | `src/chege_agent/tools/` | Python 3.12 | Implements **26 built-in tools** (file, AST outline/symbol, exec, package install, background processes, git, search, skills, subagent, memory, web) plus dynamic MCP (`mcp__*`) tools; disabled tools are blocked here at execution time. |
 | **Tool Governance** | `src/chege_agent/tools/` + `src/chege_agent/db/` | SQLModel / Python | `/tools` page and `GET/PATCH /api/v1/tools*` APIs backed by `tool_settings` and `tool_grants` tables; schema filtering plus mandatory execution guards and per-run `prompt_once` grants. |
-| **Sandbox Subsystem** | `src/chege_agent/sandbox/` | Docker API / Subprocess | Enforces process isolation for executing shell commands and user scripts. |
-| **Providers** | `src/chege_agent/providers/` | httpx / ollama-python | Normalizes tool schemas and streaming output across `llama_cpp` (llama.cpp), `ollama` (Ollama), and `openai` (OpenAI-compatible) APIs. |
+| **Sandbox Subsystem** | `src/chege_agent/sandbox/` | Docker API / Subprocess | Enforces per-project container isolation (Debian 13 slim / Fedora 41 / Rocky 9 / Alpine 3.21), idle reaping, and `SandboxEvent` auditing. |
+| **Providers** | `src/chege_agent/providers/` | httpx / ollama-python | Normalizes tool schemas, vision attachments, and streaming output across `llama_cpp`, `ollama`, and 11 named cloud OpenAI-compatible providers. |
 | **Event Bus** | `src/chege_agent/events/` | Python Asyncio | Manages real-time SSE with DB-derived per-run sequence numbers, `Last-Event-ID` replay, keep-alive pings, `run.phase` updates, and the Activity feed. |
-| **Database** | `src/chege_agent/db/` | SQLModel / SQLite | Persists relational state (projects, sessions, messages, runs, tool calls, tool settings, tool grants, and events). |
-| **Web UI** | `webui/index.html` | Vanilla JS / Bootstrap | Single-page UI with syntax highlighting, diff rendering, the `/tools` governance page, an expandable tree-style Files tab, and phase/Activity indicators in `/app`. |
+| **Database** | `src/chege_agent/db/` | SQLModel / SQLite or PostgreSQL 16 | Persists relational state (projects, sessions, messages, runs, tool calls, tool settings, tool grants, sandbox events, notifications, and SSE events). |
+| **Web UI** | `src/chege_agent/webui/` | AdminLTE 4 / Vanilla JS / Bootstrap 5.3 | Offline-ready multi-page UI with syntax highlighting, diff rendering, Markdown/Image/PDF File Inspector, `/tools` governance + MCP, `/notifications` Alerts, `/models`, and `/status` sandbox controls. |
 
 ---
 

@@ -1,6 +1,6 @@
 # REST API & Event Contract Reference
 
-Base URL: `http://127.0.0.1:8001` (loopback only). The isolated deployment maps host port 8001 to the application's internal container port 8000; always use the host URL above in examples.
+Base URL: `http://127.0.0.1:8000` (loopback only, configurable via `CHEGE_PORT`). Always use the loopback host URL in examples.
 
 **All API routes are versioned: `/api/v1/*` only.** There are no unversioned `/api/*` aliases. Swagger UI: `/docs`; OpenAPI JSON: `/api/v1/openapi.json`.
 
@@ -24,7 +24,7 @@ Errors use `{"detail": "..."}`.
 
 ## Health
 
-- `GET /healthz` → `{"status":"ok","version":"0.2.0"}`
+- `GET /healthz` → `{"status":"ok","version":"0.3.1",...}`
 - `GET /readyz` → `{"status":"ready"}`
 
 ## Projects — `/api/v1/projects`
@@ -156,7 +156,7 @@ The optional `project_slug` query limits the feed to one project.
 
 | Method | Path | Request / Response |
 |---|---|---|
-| GET | `/tools` | `{"tools":[{...}, ...]}` — all 20 tools |
+| GET | `/tools` | `{"tools":[{...}, ...]}` — all 26 built-in tools (+ dynamic MCP tools) |
 | PATCH | `/tools/{tool_name}` | Body `{"enabled": bool\|null, "grant_mode": "none"\|"prompt_once"\|null}` → `200` with the updated tool object |
 
 Each tool object has exactly these fields:

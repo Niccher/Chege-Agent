@@ -1,6 +1,13 @@
 # Contributing to Chege Agent
 
-Thank you for your interest in contributing to Chege Agent!
+Thank you for your interest in contributing to Chege Agent! This is an active, work-in-progress hobby project built to scale cleanly, and fellow coders of all experience levels are very welcome to help improve it.
+
+## Branching Model
+
+- **`main`** — stable release branch.
+- **`dev`** — active staging & integration branch.
+
+Please create your feature or bugfix branch from `dev` and open your Pull/Merge Request targeting **`dev`**. Maintainers will merge `dev` into `main` once changes are verified.
 
 ## Local Development Setup
 

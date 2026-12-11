@@ -1,12 +1,12 @@
 # Data & Storage Architecture
 
-Chege Agent maintains persistent state across project workspaces, conversation sessions, individual agent runs, and historical execution checkpoints. The deployment is single-user and local-only (loopback binding, no authentication, users, or tenants); all REST access is under `/api/v1/*` at `http://127.0.0.1:8001/`.
+Chege Agent maintains persistent state across project workspaces, conversation sessions, individual agent runs, and historical execution checkpoints. The deployment is single-user and local-only (loopback binding, no authentication, users, or tenants); all REST access is under `/api/v1/*` at `http://127.0.0.1:8000/` (configurable via `CHEGE_PORT`).
 
 ---
 
 ## 1. Database Schema (SQLModel)
 
-Persistent relational data is stored in embedded SQLite at `./var/var/data/chege.db` using SQLModel. Deploy only with `bash scripts/deploy.sh --isolated`, which recreates **only** `chege-agent-local-web` and never touches unrelated containers. SQLite WAL mode is used (see the `-shm` and `-wal` files below). Secrets and password-bearing values are masked in `/api/v1/settings`. Settings can also be persisted as defaults to `var/data/settings.json` (written atomically with mode `0600`) via `PUT /api/v1/settings/defaults`; `DELETE /api/v1/settings/defaults` clears those saved defaults, while `PATCH /api/v1/settings` changes the running process only.
+Persistent relational data is stored in embedded SQLite at `./var/data/chege.db` by default (WAL mode enabled), and can scale seamlessly to an internal **PostgreSQL 16** container via `bash scripts/deploy.sh --with-postgres` (`CHEGE_DATABASE_URL`). Deploy locally with `bash scripts/deploy.sh --isolated`, which recreates **only** `chege-agent-local-web` and never touches unrelated containers. Secrets and password-bearing values are masked in `/api/v1/settings`. Settings can also be persisted as defaults to `var/data/settings.json` (written atomically with mode `0600`) via `PUT /api/v1/settings/defaults`; `DELETE /api/v1/settings/defaults` clears those saved defaults, while `PATCH /api/v1/settings` changes the running process only.
 
 ```mermaid
 erDiagram

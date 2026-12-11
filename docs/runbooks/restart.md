@@ -2,7 +2,7 @@
 
 This runbook documents standard procedures for restarting, recovering, and maintaining the single-user, local-only Chege Agent deployment.
 
-The canonical health check URL is **http://127.0.0.1:8001/healthz**; use only port 8001 in examples. The service binds to `CHEGE_HOST=127.0.0.1` (loopback) with no in-app authentication by design.
+The canonical health check URL is **http://127.0.0.1:8000/healthz** (default port `8000`, configurable via `CHEGE_PORT`). The service binds to `CHEGE_HOST=127.0.0.1` (loopback) with no in-app authentication by design.
 
 ---
 
@@ -44,14 +44,14 @@ Deploy only the agent container:
 bash scripts/deploy.sh --isolated
 ```
 
-This recreates **only** `chege-agent-local-web`; it never touches unrelated containers. Preserve `ajaia_web`, `ajaia_postgres`, `ajaia_minio`, legacy `chege-agent`, `coding-agent`, and `chege-agent-local-docker-proxy` — do not stop, rebuild, or remove them as part of Chege Agent operations.
+This recreates **only** `chege-agent-local-web`; it never touches unrelated containers on the host or `chege-agent-local-docker-proxy`.
 
 ---
 
 ## 3. Health check
 
 ```bash
-curl -f http://127.0.0.1:8001/healthz
+curl -f http://127.0.0.1:8000/healthz
 ```
 
 `/readyz` is also available; Swagger UI is at `/docs` and OpenAPI JSON at `/api/v1/openapi.json`.
@@ -63,7 +63,7 @@ curl -f http://127.0.0.1:8001/healthz
 ### Backup database, settings, and workspaces
 
 ```bash
-tar -czvf chege-backup-$(date +%F).tar.gz data/ workdir/ logs/
+tar -czvf chege-backup-$(date +%F).tar.gz var/data/ var/workdir/ var/logs/
 ```
 
 This includes `var/data/settings.json` (saved defaults).
@@ -85,7 +85,7 @@ If the agent container terminates abruptly while a run is active:
 
 1. Clear any temporary SQLite lock files if needed:
    ```bash
-   rm -f ./var/var/data/chege.db-shm ./var/var/data/chege.db-wal
+   rm -f ./var/data/chege.db-shm ./var/data/chege.db-wal
    ```
 2. Recreate only the agent container:
    ```bash
@@ -93,5 +93,5 @@ If the agent container terminates abruptly while a run is active:
    ```
 3. Verify readiness:
    ```bash
-   curl -f http://127.0.0.1:8001/healthz
+   curl -f http://127.0.0.1:8000/healthz
    ```

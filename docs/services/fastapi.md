@@ -1,6 +1,6 @@
 # FastAPI Backend Service Architecture
 
-The core of Chege Agent is a modular FastAPI application under `src/chege_agent/`. It is a single-user, local-only service: REST lives under `/api/v1/*` only, it binds to `127.0.0.1` with no in-app authentication by design, and the canonical local URL is **http://127.0.0.1:8001/**.
+The core of Chege Agent is a modular FastAPI application under `src/chege_agent/`. It is a single-user, local-only service: REST lives under `/api/v1/*` only, it binds to `127.0.0.1` with no in-app authentication by design, and the canonical local URL is **http://127.0.0.1:8000/** (configurable via `CHEGE_PORT`).
 
 ---
 
@@ -26,7 +26,7 @@ The `create_app()` factory instantiates the FastAPI app, applies security middle
 
 - Health: `/healthz`, `/readyz`.
 - Swagger UI: `/docs`; OpenAPI JSON: `/api/v1/openapi.json`.
-- Static pages: `/` (landing), `/app` (playground), `/guide`, `/setup`, `/api`, `/security`, `/status`, `/models`, `/tools`, `/settings`.
+- Static pages: `/` (landing), `/app` (playground, plus `/app/c/{session_id}` and `/app/p/{project_slug}`), `/guide`, `/setup`, `/api`, `/security`, `/status`, `/models`, `/tools`, `/notifications`, `/settings`.
 
 ---
 
@@ -47,10 +47,10 @@ The `/settings` page provides plain-language tooltips/help on every control (25 
 
 ### Tools
 
-- `GET /api/v1/tools` — returns all 20 tools, each with `name`, `description` (technical, sent to the model), `purpose` (plain-language, shown in the UI), `risk` (`read`/`write`/`exec`/`network`), `enabled` (bool), and `grant_mode` (`none` or `prompt_once`). All default to `enabled=true`, `grant_mode=none`.
+- `GET /api/v1/tools` — returns all **26 built-in tools** (plus dynamically registered MCP `mcp__*` tools), each with `name`, `description` (technical, sent to the model), `purpose` (plain-language, shown in the UI), `risk` (`read`/`write`/`exec`/`network`), `enabled` (bool), and `grant_mode` (`none` or `prompt_once`). All default to `enabled=true`, `grant_mode=none`.
 - `PATCH /api/v1/tools/{tool_name}` — body `{"enabled": bool|null, "grant_mode": "none"|"prompt_once"|null}` updates a tool's governance state, persisted in the `tool_settings` table. Unknown tool names return 400.
 
-The `/tools` page supports search by name/description and filtering by risk category (Read / Write / Exec), and shows an enabled count and summary. Tool descriptions shown in the UI come from trusted server-side metadata, never model output. Reducing enabled tools reduces per-step schema tokens (the full 20-tool set was ~1.9k schema tokens).
+The `/tools` page supports search by name/description and filtering by risk category (Read / Write / Exec / Network), manages external MCP servers (`/api/v1/mcp`), and shows an enabled count and summary. Tool descriptions shown in the UI come from trusted server-side metadata, never model output. Reducing enabled tools reduces per-step schema tokens.
 
 ### Files
 

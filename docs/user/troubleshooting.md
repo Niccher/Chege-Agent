@@ -31,20 +31,20 @@ OLLAMA_HOST=0.0.0.0:11434 ollama serve
 
 ---
 
-## 2. Port 8001 Already Allocated
+## 2. Port 8000 Already Allocated
 
-The canonical local URL is `http://127.0.0.1:8001/`; a normal isolated deploy binds `127.0.0.1:8001`.
+The canonical local URL is `http://127.0.0.1:8000/`; a normal isolated deploy binds `127.0.0.1:8000` (configurable via `CHEGE_PORT`).
 
 ### Symptom:
 The isolated deploy fails with:
 ```text
-Error response from daemon: driver failed programming external connectivity on endpoint chege-agent-local-web: Bind for 127.0.0.1:8001 failed: port is already allocated
+Error response from daemon: driver failed programming external connectivity on endpoint chege-agent-local-web: Bind for 127.0.0.1:8000 failed: port is already allocated
 ```
 
 ### Solution:
-Find what is already using 8001 and free it if possible:
+Find what is already using `8000` and free it if possible:
 ```bash
-sudo lsof -i :8001
+sudo lsof -i :8000
 ```
 
 Redeploy with the canonical command (it recreates only `chege-agent-local-web` and leaves other containers untouched):
@@ -52,7 +52,7 @@ Redeploy with the canonical command (it recreates only `chege-agent-local-web` a
 bash scripts/deploy.sh --isolated
 ```
 
-If 8001 must stay occupied by another app, set a different `CHEGE_PORT` in `.env`, use that port in the URL you open, and redeploy with `bash scripts/deploy.sh --isolated`. Do not fall back to a raw `docker compose up`; `--isolated` is the supported deploy path.
+If `8000` must stay occupied by another app, set a different `CHEGE_PORT` in `.env` (e.g. `CHEGE_PORT=8001`), use that port in the URL you open, and redeploy with `bash scripts/deploy.sh --isolated`. Do not fall back to a raw `docker compose up`; `--isolated` is the supported deploy path.
 
 ---
 
@@ -89,7 +89,7 @@ Chege Agent enables Write-Ahead Logging (WAL) by default. If a previous containe
 1. Stop the stack: `bash scripts/deploy.sh stop`
 2. Remove any lingering shm/wal lock files if corrupted:
    ```bash
-   ls -la ./var/var/data/chege.db*
+   ls -la ./var/data/chege.db*
    ```
 3. Restart cleanly with `bash scripts/deploy.sh --isolated`.
 
@@ -125,7 +125,7 @@ Check `/status` or `/settings` for the current values. See [configuration.md](co
 A tool call is skipped, produces no output, or the run reports that a tool is disabled.
 
 ### Cause:
-- The tool is **disabled** on the [Tools page](http://127.0.0.1:8001/tools) (`enabled=false`). Disabled tools are left out of the schemas sent to the model and are blocked at execution time, so even a text-protocol tool-call injection cannot trigger them.
+- The tool is **disabled** on the [Tools page](http://127.0.0.1:8000/tools) (`enabled=false`). Disabled tools are left out of the schemas sent to the model and are blocked at execution time, so even a text-protocol tool-call injection cannot trigger them.
 - The tool uses `grant_mode=prompt_once` and its one-time grant for this run was not approved.
 
 ### Solution:
