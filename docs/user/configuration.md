@@ -2,6 +2,13 @@
 
 All settings in Chege Agent are configured via environment variables prefixed with `CHEGE_` or via a `.env` file in the workspace root. Runtime defaults can also be changed from the **Settings console** at [`/settings`](http://127.0.0.1:8000/settings) without editing files.
 
+### Dynamic `.env` & Secret Storage Model
+
+- **`.env.example`** (tracked in Git) stores only safe demo placeholders (`POSTGRES_PASSWORD=change-me-generate-a-random-one` and commented cloud API keys).
+- **`.env`** (`.gitignore`d, enforced `chmod 600` by `scripts/deploy.sh`) is auto-created from `.env.example` on first deploy. When `--with-postgres` is enabled, `scripts/deploy.sh` dynamically generates a DSN-safe password using `<container_name>_YYYY_MM_DD_<16-char-random-hex>` (64-bit cryptographic entropy, e.g., `chege-agent-local-postgres_2026_12_12_a1b2c3d4e5f67890`) whenever `POSTGRES_PASSWORD` is empty or still the placeholder, while preserving existing custom passwords on redeploy.
+- **`var/data/settings.json`** (`0600` inside `0700` `var/data/`) stores cloud LLM API keys saved through `/settings` and takes precedence over `.env`.
+- **`var/data/mcp_servers.json`** (`0600`) stores external MCP server configurations and headers. Hugging Face tokens for gated GGUF downloads are never persisted.
+
 ---
 
 ## Settings console and persisted defaults

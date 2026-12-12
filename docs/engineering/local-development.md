@@ -78,7 +78,7 @@ From the repository root, run the full suite with the project's virtualenv inter
 ./py-env/bin/python -m pytest -q
 ```
 
-This currently reports **138 passed**. Running `pytest tests/unit -v` or `pytest tests/integration -v` against the active environment is also supported; see [Testing](testing.md).
+This currently reports **141 passed**. Running `pytest tests/unit -v` or `pytest tests/integration -v` against the active environment is also supported; see [Testing](testing.md).
 
 ---
 

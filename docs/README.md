@@ -36,6 +36,7 @@ This directory documents the architecture, contracts and operations of **Chege A
 | **Communication & Streaming** | REST/SSE protocols and sequence diagrams. | [Communication](architecture/communication.md) |
 | **Data & Storage** | SQLModel schema, SQLite/Postgres, checkpoints. | [Data & Storage](architecture/data-and-storage.md) |
 | **Threat Model & Sandboxing** | STRIDE analysis, socket proxy, path containment. | [Threat Model](architecture/threat-model.md) |
+| **Scaling, Privacy & Governance** | 1–20 user → multi-tenant Docker scaling, privacy, and data-isolation blueprint. | [Scaling & Governance](architecture/scaling-and-governance.md) |
 | **API Contract** | Canonical v1 endpoints, status codes and SSE events. | [API Contract](api/contract.md) |
 | **FastAPI Backend Service** | Lifespan, routers, providers and tools. | [FastAPI Service](services/fastapi.md) |
 | **Local Development** | Native Python setup without Docker. | [Local Development](engineering/local-development.md) |

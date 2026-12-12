@@ -13,11 +13,11 @@ Software engineers & contributors: [docs/README.md](docs/README.md) · [CONTRIBU
 
 ## Hobby Project, Architected to Scale
 
-Chege Agent started as a hands-on hobby project for running a transparent, hackable coding agent locally—without vendor lock-in. At the same time, its core boundaries are designed to grow cleanly when data, session history, or model workloads scale up:
+Chege Agent started as a hands-on hobby project built for **solo developers and small trusted groups (~1–20 people, such as family members or a small dev lab)** who want a transparent, hackable coding agent without vendor lock-in. At the same time, its boundaries are engineered to scale cleanly via Docker when users, data, or model workloads grow:
 
-- **Storage scaling:** Starts zero-config on embedded **SQLite (WAL mode)** at `./var/data/chege.db` and switches with one flag (`--with-postgres`) to an internal **PostgreSQL 16** database over SQLModel/SQLAlchemy + `psycopg`.
-- **Compute & model scaling:** Runs offline with **llama.cpp** (GGUF) or **Ollama**, and scales up to **11 cloud frontier LLM providers** (OpenAI, DeepSeek, Gemini, Anthropic, Grok, Mistral, Groq, OpenRouter, Together, Perplexity, Custom) with per-provider configs.
-- **Execution isolation:** Runs code inside per-project, resource-capped **Docker sandboxes** (`--network none`, read-only rootfs, dropped capabilities, idle container reaper) via a restricted Docker socket proxy.
+- **Storage scaling:** Starts zero-config on embedded **SQLite (WAL mode)** at `./var/data/chege.db` and switches with one flag (`--with-postgres`) to an internal **PostgreSQL 16** database (pooled via SQLAlchemy + `psycopg`).
+- **Docker scaling (1–20 users → larger scale):** Scale vertically for ~5–20 users by giving `chege-agent-web` and `postgres` higher Docker CPU/RAM limits behind a TLS + authenticating reverse proxy; scale horizontally beyond 20 users with stateless web replicas, PgBouncer + PostgreSQL Row-Level Security (RLS), and Redis Pub/Sub for cross-replica SSE.
+- **Privacy & data governance:** Local `llama.cpp`/Ollama inference keeps all code and prompts strictly on-premise (zero external egress), with secret scrubbing and per-project workspace/sandbox isolation today—and a full multi-tenant isolation blueprint (per-tenant `tenant_id` scoping + RLS + isolated workspaces/secret vaults to prevent data mixups) documented in [docs/architecture/scaling-and-governance.md](docs/architecture/scaling-and-governance.md).
 - **Long-context & multi-step resilience:** Uses **Auto-Compaction** (summarizing older turns at ~75% context budget), **AST symbol navigation** (`file_outline`, `find_symbol`), a read-only **Research Subagent** (`spawn_subagent`), DB-backed **SSE event replay** (`Last-Event-ID`), and external **MCP server** integration.
 
 ---
@@ -155,13 +155,44 @@ bash scripts/deploy.sh --with-ollama
 
 ---
 
-## One-Command Deploy
+## Local Models, GGUF Quantization & Frontier Cloud APIs
+
+Chege Agent runs **100% locally by default** and also supports **11 cloud frontier LLM providers** when you supply an API key.
+
+### Default GGUF Model & Why `Q4_K_M` Quantization Is Used
+
+- **Auto-fallback default (`scripts/llamacpp.sh`):** When `CHEGE_LLAMACPP_MODEL` is unset, `llamacpp.sh` downloads `Qwen2.5-1.5B-Instruct-GGUF` (`qwen2.5-1.5b-instruct-q4_k_m.gguf`, **1.5B parameters**, **`Q4_K_M`**, ~1.1 GB) so first-time CPU-only machines can boot quickly with ~2 GB RAM.
+- **Recommended local models (`/models` catalog):** **`Qwen3-8B-Q4_K_M.gguf`** (8.2B, ~5.0 GB) and **`qwen2.5-coder-7b-instruct-q4_k_m.gguf`** (7.6B, ~4.7 GB) for `llama.cpp`; **`qwen3:8b`**, **`qwen2.5-coder:7b`**, and vision models **`qwen2.5vl:3b` / `qwen2.5vl:7b`** for Ollama.
+- **Why `Q4_K_M` (4-bit K-quant medium)?** `Q4_K_M` compresses model weights to ~0.6 bytes per parameter while keeping critical attention/output layers at higher precision. It is the practical sweet spot for consumer laptops and workstations: it retains ~95–98% of FP16 coding accuracy while fitting comfortably in 8–16 GB RAM (or 6–8 GB VRAM) with fast token generation.
+
+### Upgrading to Larger Parameter Models & Lighter Quantization
+
+| Upgrade Path | What You Gain | Trade-off |
+|---|---|---|
+| **Larger parameter count** (`14B`, `32B`, `70B+` vs. `1.5B–8B`) | Dramatically stronger multi-step planning, far fewer malformed JSON tool calls, deeper codebase comprehension, and fewer hallucinations. | Requires significantly more RAM/VRAM (e.g., 20–48+ GB) and runs slower without a dedicated GPU. |
+| **Lighter quantization** (`Q5_K_M`, `Q6_K`, `Q8_0`, `FP16` vs. `Q4_K_M`) | Lower quantization noise, sharper syntax/edge-case fidelity, and improved long-context recall on complex refactors. | ~25–100%+ larger GGUF file size and memory footprint per model. |
+
+### Using Frontier Cloud Models (API Key Required)
+
+When you need frontier-class reasoning (OpenAI GPT, Anthropic Claude, Google Gemini, DeepSeek, xAI Grok, Mistral, Groq, OpenRouter, Together AI, Perplexity, or a Custom OpenAI-compatible gateway), configure your **API key** in the [Settings console](http://127.0.0.1:8000/settings) (or via `CHEGE_<PROVIDER>_API_KEY` in `.env`). Keys saved in Settings are stored per provider in `var/data/settings.json` (`0600`) and always masked in API responses.
+
+---
+
+## Installation & One-Command Deploy
+
+### Option A — `git clone` (Recommended for Operators & Developers)
+
+Cloning is the primary recommended path—it keeps updates effortless (`git pull`), supports branch switching (`dev` / `main`), and embeds Git commit metadata in `/healthz`:
 
 ```bash
 git clone https://github.com/Niccher/Chege-Agent.git
 cd Chege-Agent
 bash scripts/deploy.sh --isolated
 ```
+
+### Option B — GitHub Release Archive (`.zip` / `.tar.gz`) or Standalone Binary
+
+Every Git release tag (e.g., `v0.3.1`) automatically provides a pinned source `.zip` / `.tar.gz` under **GitHub → Releases** for users who prefer not to use Git. Developers can also build a standalone binary locally with `make build-binary` (PyInstaller via `packaging/chege-agent.spec`).
 
 `--isolated` is the supported local deploy path: it recreates **only** `chege-agent-local-web` on a private network (`chege-agent-local_chege-net`) and never touches unrelated containers. The script syncs `.env`, validates Compose, builds the app and sandbox images (`docker/sandbox.Dockerfile`), starts the stack on loopback, waits for `/healthz`, and prints all URLs.
 
@@ -199,13 +230,24 @@ ssh -N -L 8000:127.0.0.1:8000 user@your-machine
 
 ---
 
-## Safety Defaults & Configuration
+## Safety Defaults, Dynamic Secrets & Configuration
 
 - **Approvals:** Default `auto_edit` (ordinary file writes auto-run; destructive tools, non-allowlisted shell commands, and network/process tools require approval). Tool governance (disabled tools and `prompt_once` grants) always applies first—even in `full_auto`.
 - **Automatic checkpoints:** Every run creates a Git checkpoint; revert stashes dirty work first.
 - **Fail-loud sandboxing:** Docker mode uses `tcp://docker-socket-proxy:2375` (`--network none`, dropped caps, RO rootfs, PID/RAM/CPU caps) and fails loudly if the proxy is unreachable.
 
-> Do not expose this service to an untrusted network or public reverse proxy without adding your own authentication.
+### How Demo Configs & Dynamic Secrets Work
+
+Real credentials are **never committed** to Git:
+
+| File | Tracked in Git? | Permissions | How Secrets Are Handled |
+|---|---|---|---|
+| [.env.example](.env.example) | Yes (demo template) | `0644` | Contains only safe placeholders (`POSTGRES_PASSWORD=change-me-generate-a-random-one`, commented `# CHEGE_*_API_KEY=...`). |
+| `.env` | **No** (`.gitignore`d) | **`0600`** (enforced by `deploy.sh`) | Created automatically from `.env.example` during `scripts/deploy.sh`. When `--with-postgres` is used, `deploy.sh` dynamically generates a DSN-safe password in the format `<container_name>_YYYY_MM_DD_<16-char-random-hex>` (64-bit entropy) if unset or still the placeholder, and preserves existing custom passwords across redeploys. |
+| `var/data/settings.json` | **No** (`.gitignore`d) | **`0600`** inside `0700` `var/data/` | Atomic JSON store for cloud LLM API keys saved via `/settings`. Takes precedence over `.env`; tokens are always masked in API responses and scrubbed from logs/SSE. |
+| `var/data/mcp_servers.json` | **No** (`.gitignore`d) | **`0600`** | Stores external MCP server configs and optional auth headers/env vars (masked in API responses). |
+
+> Do not expose this service to an untrusted network or public reverse proxy without adding your own authentication. See [docs/architecture/scaling-and-governance.md](docs/architecture/scaling-and-governance.md) for scaling and multi-tenant isolation guidance.
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -254,4 +296,4 @@ We love fellow coders jumping in! Whether you want to add a tool, improve the UI
 - **`main`** — stable branch.
 - **`dev`** — active staging & integration branch. Please branch off `dev` and open your Pull/Merge Request targeting `dev` (or from `dev` into `main` for releases).
 
-Tests: `./py-env/bin/python -m pytest -q` (138 passed).
+Tests: `./py-env/bin/python -m pytest -q` (141 passed).

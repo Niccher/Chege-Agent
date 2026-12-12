@@ -192,6 +192,21 @@ get_env() {
     echo "${value:-$2}"
 }
 
+generate_service_secret() {
+    # Format: <container_name>_YYYY_MM_DD_<16-char-random-hex> (64-bit entropy).
+    # Strictly [a-zA-Z0-9_-] so values are always DSN/URL-safe (e.g. Postgres URI).
+    local container_name="${1:-chege}"
+    local stamp hex safe_name
+    stamp=$(date -u +%Y_%m_%d)
+    if command -v openssl >/dev/null 2>&1; then
+        hex=$(openssl rand -hex 8)
+    else
+        hex=$(python3 -c 'import secrets; print(secrets.token_hex(8))')
+    fi
+    safe_name=$(printf '%s' "$container_name" | tr -cd 'a-zA-Z0-9_-')
+    printf '%s_%s_%s' "${safe_name:-chege}" "$stamp" "$hex"
+}
+
 preflight() {
     section "1. Preflight checks"
     [ -f "docker-compose.yml" ] || err "Run this script from the repository root (docker-compose.yml not found)."
@@ -220,9 +235,11 @@ sync_env() {
     if [ ! -f .env ]; then
         [ -f .env.example ] || err ".env is missing and .env.example was not found."
         cp .env.example .env
-        log "Created .env from .env.example"
+        chmod 600 .env
+        log "Created .env from .env.example (mode 0600)"
     else
-        log "Using existing .env"
+        chmod 600 .env
+        log "Using existing .env (mode 0600)"
     fi
 
     local host; host=$(get_env CHEGE_HOST 127.0.0.1)
@@ -261,21 +278,24 @@ sync_env() {
     fi
 
     if [ "$WITH_POSTGRES" = true ]; then
-        local pw; pw=$(get_env POSTGRES_PASSWORD "")
+        local pw pg_container
+        pw=$(get_env POSTGRES_PASSWORD "")
+        if [ "$ISOLATED" = true ]; then
+            pg_container="chege-agent-local-postgres"
+        else
+            pg_container=$(get_env CHEGE_POSTGRES_CONTAINER_NAME "chege-agent-postgres")
+        fi
         if [ -z "$pw" ] || [ "$pw" = "change-me-generate-a-random-one" ]; then
-            if command -v openssl >/dev/null 2>&1; then
-                pw=$(openssl rand -hex 24)
-            else
-                pw=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
-            fi
+            pw=$(generate_service_secret "$pg_container")
             set_env "POSTGRES_PASSWORD" "$pw"
-            log "Generated a random POSTGRES_PASSWORD in .env (internal only)"
+            chmod 600 .env
+            log "Generated dynamic POSTGRES_PASSWORD in .env for ${pg_container} (internal only)"
         fi
         # The overlay injects CHEGE_DATABASE_URL into the agent container.
         set_env "CHEGE_DATABASE_URL" ""
         log "Database: Postgres container (internal, no published port)"
     else
-        log "Database: embedded SQLite at data/chege.db"
+        log "Database: embedded SQLite at var/data/chege.db"
     fi
 }
 
@@ -392,7 +412,7 @@ summary() {
     echo -e "  ${BOLD}API reference    :${RESET}  http://127.0.0.1:${port}/api"
     echo -e "  ${BOLD}Swagger UI       :${RESET}  http://127.0.0.1:${port}/docs"
     echo -e "  ${BOLD}Health probe     :${RESET}  http://127.0.0.1:${port}/healthz"
-    echo -e "  ${BOLD}Database         :${RESET}  $([ "$WITH_POSTGRES" = true ] && echo 'internal Postgres (port 5432 NOT published)' || echo 'SQLite (data/chege.db)')"
+    echo -e "  ${BOLD}Database         :${RESET}  $([ "$WITH_POSTGRES" = true ] && echo 'internal Postgres (port 5432 NOT published)' || echo 'SQLite (var/data/chege.db)')"
     echo -e "  ${BOLD}Provider         :${RESET}  $([ "$WITH_OLLAMA" = true ] && echo 'Ollama (host :11434)' || echo 'llama.cpp precompiled (host :8080)')"
     echo -e "  ${BOLD}Sandbox          :${RESET}  $([ "$LOCAL_SANDBOX" = true ] && echo 'local processes (no isolation)' || echo 'restricted Docker proxy + per-project container')"
     echo ""
@@ -403,63 +423,69 @@ summary() {
     finish_deployment
 }
 
-parse_args "$@"
+main() {
+    parse_args "$@"
 
-if [ "$DEV_MODE" = true ] && [ "$WITH_POSTGRES" = true ]; then
-    warn "--dev uses docker-compose.dev.yml only; ignoring --with-postgres."
-    WITH_POSTGRES=false
-fi
+    if [ "$DEV_MODE" = true ] && [ "$WITH_POSTGRES" = true ]; then
+        warn "--dev uses docker/compose.dev.yml only; ignoring --with-postgres."
+        WITH_POSTGRES=false
+    fi
 
-case "$COMMAND" in
-    help)
-        usage
-        exit 0
-        ;;
-    doctor)
-        preflight
-        finish_deployment
-        exit 0
-        ;;
-    status)
-        compose ps
-        exit 0
-        ;;
-    logs)
-        LOG_SERVICE=""
-        for arg in "$@"; do
-            case "$arg" in
-                logs|-f|--follow|--*) ;;
-                *) LOG_SERVICE="$arg"; break ;;
-            esac
-        done
-        if [ -n "$LOG_SERVICE" ]; then
-            # Accept either a Compose service name or an explicit container name.
-            if compose config --services 2>/dev/null | grep -qxF "$LOG_SERVICE"; then
-                compose logs -f --tail=200 "$LOG_SERVICE"
+    case "$COMMAND" in
+        help)
+            usage
+            exit 0
+            ;;
+        doctor)
+            preflight
+            finish_deployment
+            exit 0
+            ;;
+        status)
+            compose ps
+            exit 0
+            ;;
+        logs)
+            LOG_SERVICE=""
+            for arg in "$@"; do
+                case "$arg" in
+                    logs|-f|--follow|--*) ;;
+                    *) LOG_SERVICE="$arg"; break ;;
+                esac
+            done
+            if [ -n "$LOG_SERVICE" ]; then
+                # Accept either a Compose service name or an explicit container name.
+                if compose config --services 2>/dev/null | grep -qxF "$LOG_SERVICE"; then
+                    compose logs -f --tail=200 "$LOG_SERVICE"
+                else
+                    docker logs -f --tail=200 "$LOG_SERVICE"
+                fi
             else
-                docker logs -f --tail=200 "$LOG_SERVICE"
+                compose logs -f --tail=200
             fi
-        else
-            compose logs -f --tail=200
-        fi
-        exit 0
-        ;;
-    stop)
-        compose stop
-        log "Containers stopped (data preserved)"
-        exit 0
-        ;;
-    restart)
-        compose restart
-        log "Containers restarted"
-        exit 0
-        ;;
-esac
+            exit 0
+            ;;
+        stop)
+            compose stop
+            log "Containers stopped (data preserved)"
+            exit 0
+            ;;
+        restart)
+            compose restart
+            log "Containers restarted"
+            exit 0
+            ;;
+    esac
 
-preflight
-sync_env
-prepare
-ensure_provider
-launch
-wait_for_health
-summary
+    preflight
+    sync_env
+    prepare
+    ensure_provider
+    launch
+    wait_for_health
+    summary
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+    main "$@"
+fi
