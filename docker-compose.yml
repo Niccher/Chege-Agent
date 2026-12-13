@@ -3,7 +3,7 @@ name: chege-agent
 services:
   # Secure Docker API proxy limiting container permissions (SBX-01)
   docker-socket-proxy:
-    image: tecnativa/docker-socket-proxy:latest
+    image: tecnativa/docker-socket-proxy:0.3.0
     container_name: chege-agent-docker-proxy
     environment:
       - CONTAINERS=1
@@ -16,6 +16,12 @@ services:
       - POST=1
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:2375/_ping || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
     restart: unless-stopped
     networks:
       - chege-net
@@ -79,7 +85,14 @@ services:
       - ./var/workdir:/app/workdir
       - ./var/logs:/app/logs
     depends_on:
-      - docker-socket-proxy
+      docker-socket-proxy:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/healthz || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     restart: unless-stopped
     extra_hosts:
       - "host.docker.internal:host-gateway"
